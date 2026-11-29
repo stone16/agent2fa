@@ -2,6 +2,7 @@ const CARD_SEQUENCE_RE = /(?<!\d)(?:\d[ -]?){13,19}(?!\d)/g;
 
 const TOKEN_PATTERNS: RegExp[] = [
   /\bbpg1_[A-Za-z0-9._-]{8,}\b/g,
+  /\ba2fa1_[A-Za-z0-9._-]{8,}\b/g,
   /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}\b/g,
   /\bcs_(?:live|test)_[A-Za-z0-9_-]{6,}\b/g, // Stripe Checkout session tokens
   /\b(?:pi|seti)_[A-Za-z0-9]+_secret_[A-Za-z0-9_-]+\b/g, // Stripe PaymentIntent / SetupIntent secrets

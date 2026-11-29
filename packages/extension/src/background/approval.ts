@@ -42,6 +42,7 @@ export interface CreateApprovalInput {
   tabId: number | null;
   host: string;
   pathname: string;
+  targetOrigin?: string;
   sanitizedUrl: string;
   category: RuleCategory;
   ruleId: string;
@@ -179,60 +180,97 @@ export class ApprovalManager {
     });
   }
 
+  private async createRequestUnlocked(
+    state: ExtensionStorageShape,
+    input: CreateApprovalInput,
+    deduplicatePending: boolean
+  ): Promise<{ request: ApprovalRequest; reused: boolean }> {
+    const now = this.nowFn();
+    const host = extractHost(input.host || input.sanitizedUrl) || input.host.toLowerCase();
+    const pathname = normalizePathname(input.pathname || '/');
+    const sanitizedUrl = sanitizeUrl(input.sanitizedUrl) || (host ? `https://${host}${pathname}` : '');
+    const actionText = redactSensitive(input.actionText || input.reason || input.category, 120);
+    const amount = input.amount ? redactSensitive(input.amount, 40) : undefined;
+    const actionHash =
+      input.actionHash ||
+      (await computeActionHash({
+        host,
+        category: input.category,
+        pathname,
+        actionText,
+        amount,
+      }));
+
+    if (deduplicatePending) {
+      const existing = Object.values(state.pendingRequests).find(
+        (r) =>
+          r.status === 'pending' &&
+          now <= r.expiresAt &&
+          r.tabId === input.tabId &&
+          r.host === host &&
+          r.actionHash === actionHash
+      );
+      if (existing) {
+        return { request: structuredClone(existing), reused: true };
+      }
+    }
+
+    const requestId = randomHex(16);
+    const req: ApprovalRequest = {
+      requestId,
+      tabId: input.tabId,
+      host,
+      pathname,
+      targetOrigin: input.targetOrigin,
+      sanitizedUrl,
+      category: input.category,
+      ruleId: redactSensitive(input.ruleId, 80),
+      actionText,
+      amount,
+      reason: redactSensitive(input.reason, 200),
+      source: input.source,
+      actionHash,
+      createdAt: now,
+      expiresAt: now + PENDING_REQUEST_TTL_MS,
+      status: 'pending',
+    };
+
+    state.pendingRequests[requestId] = req;
+    this.pushAudit(state, {
+      host: req.host,
+      category: req.category,
+      ruleId: req.ruleId,
+      actionText: req.actionText,
+      amount: req.amount,
+      sanitizedUrl: req.sanitizedUrl,
+      channel: 'auto-deny',
+      decision: 'blocked',
+    });
+
+    await this.persist();
+    return { request: structuredClone(req), reused: false };
+  }
+
   async createRequest(input: CreateApprovalInput): Promise<ApprovalRequest> {
     return this.enqueue(async () => {
       const state = await this.ensureLoaded();
       this.sweepState(state);
+      const { request } = await this.createRequestUnlocked(state, input, false);
+      return request;
+    });
+  }
 
-      const now = this.nowFn();
-      const host = extractHost(input.host || input.sanitizedUrl) || input.host.toLowerCase();
-      const pathname = normalizePathname(input.pathname || '/');
-      const sanitizedUrl = sanitizeUrl(input.sanitizedUrl) || (host ? `https://${host}${pathname}` : '');
-      const actionText = redactSensitive(input.actionText || input.reason || input.category, 120);
-      const amount = input.amount ? redactSensitive(input.amount, 40) : undefined;
-      const actionHash =
-        input.actionHash ||
-        (await computeActionHash({
-          host,
-          category: input.category,
-          pathname,
-          actionText,
-          amount,
-        }));
-
-      const requestId = randomHex(16);
-      const req: ApprovalRequest = {
-        requestId,
-        tabId: input.tabId,
-        host,
-        pathname,
-        sanitizedUrl,
-        category: input.category,
-        ruleId: redactSensitive(input.ruleId, 80),
-        actionText,
-        amount,
-        reason: redactSensitive(input.reason, 200),
-        source: input.source,
-        actionHash,
-        createdAt: now,
-        expiresAt: now + PENDING_REQUEST_TTL_MS,
-        status: 'pending',
-      };
-
-      state.pendingRequests[requestId] = req;
-      this.pushAudit(state, {
-        host: req.host,
-        category: req.category,
-        ruleId: req.ruleId,
-        actionText: req.actionText,
-        amount: req.amount,
-        sanitizedUrl: req.sanitizedUrl,
-        channel: 'auto-deny',
-        decision: 'blocked',
-      });
-
-      await this.persist();
-      return structuredClone(req);
+  /**
+   * N2: Deduplicates active pending requests for the same (tabId, host, actionHash)
+   * so repeated clicks or card-field keystrokes reuse the existing pending request & approve tab.
+   */
+  async createOrReusePendingRequest(
+    input: CreateApprovalInput
+  ): Promise<{ request: ApprovalRequest; reused: boolean }> {
+    return this.enqueue(async () => {
+      const state = await this.ensureLoaded();
+      this.sweepState(state);
+      return this.createRequestUnlocked(state, input, true);
     });
   }
 
@@ -293,6 +331,7 @@ export class ApprovalManager {
         tabId: req.tabId,
         host: req.host,
         pathname: req.pathname,
+        targetOrigin: req.targetOrigin,
         source: req.source,
         actionHash: req.actionHash,
         createdAt: now,
@@ -465,6 +504,21 @@ export class ApprovalManager {
           grant.consumedAt = now;
           delete state.grants[k];
           state.consumedHashes[k] = now;
+          await this.persist();
+          return structuredClone(grant);
+        }
+      }
+      return null;
+    });
+  }
+
+  async updateGrantTabId(grantId: string, tabId: number): Promise<SingleUseGrant | null> {
+    return this.enqueue(async () => {
+      const state = await this.ensureLoaded();
+      const now = this.nowFn();
+      for (const grant of Object.values(state.grants)) {
+        if (grant.grantId === grantId && !grant.consumed && now <= grant.expiresAt) {
+          grant.tabId = tabId;
           await this.persist();
           return structuredClone(grant);
         }

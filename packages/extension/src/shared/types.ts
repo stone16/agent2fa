@@ -16,6 +16,7 @@ export interface ApprovalRequest {
   tabId: number | null;
   host: string;
   pathname: string;
+  targetOrigin?: string;
   sanitizedUrl: string;
   category: RuleCategory;
   ruleId: string;
@@ -38,6 +39,7 @@ export interface SingleUseGrant {
   tabId: number | null;
   host: string;
   pathname: string;
+  targetOrigin?: string;
   source: 'dom' | 'dnr' | 'form' | 'webmcp';
   actionHash: string;
   createdAt: number;
@@ -74,6 +76,7 @@ export interface TelegramConfig {
   enabled: boolean;
   botToken: string;
   chatId: string;
+  authorizedUserId?: string;
   apiBase: string;
   lastUpdateId: number;
 }
@@ -133,6 +136,7 @@ export interface RedactedTelegramConfig {
   enabled: boolean;
   hasBotToken: boolean;
   chatId: string;
+  authorizedUserId?: string;
   apiBase: string;
   lastUpdateId: number;
 }
@@ -191,6 +195,7 @@ export type RuntimeMessage =
       };
     }
   | { type: 'DENY_REQUEST'; requestId: string; reason?: string }
+  | { type: 'PROCEED_APPROVED_DNR'; requestId: string }
   | { type: 'TEST_TELEGRAM' }
   | { type: 'TEST_WEBHOOK' }
   | { type: 'SYNC_ALL_SITES_PERMISSION' };

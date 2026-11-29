@@ -13,9 +13,11 @@
   "scripts": {
     "build": "npm run build --workspace=@agent2fa/rules && npm run build --workspace=@agent2fa/extension && npm run build --workspace=@agent2fa/mcp-cli",
     "typecheck": "tsc -b packages/rules packages/extension packages/mcp-cli",
-    "test": "npm run build && npm test --workspace=@agent2fa/rules && npm test --workspace=@agent2fa/extension",
+    "test": "npm run build && npm test --workspace=@agent2fa/rules && npm test --workspace=@agent2fa/extension && npm test --workspace=@agent2fa/mcp-cli",
     "test:e2e": "npm run build && node tests/e2e/run-e2e.mjs",
-    "screenshots": "npm run build && node tests/e2e/render-screenshots.mjs"
+    "screenshots": "npm run build && node tests/e2e/render-screenshots.mjs",
+    "demo:gif": "npm run build && node scripts/render-demo-gif.mjs",
+    "package:cws": "npm run build && node scripts/package-cws.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.312",

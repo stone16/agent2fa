@@ -167,7 +167,7 @@ function renderRequest(req: ApprovalRequest): void {
     denyBtn.disabled = true;
     if (req.source === 'dnr' && req.sanitizedUrl.startsWith('http')) {
       proceedWrap.hidden = false;
-      ($('btn-proceed') as HTMLAnchorElement).href = req.sanitizedUrl;
+      ($('btn-proceed') as HTMLButtonElement).disabled = false;
     }
     setFeedback(t(currentLocale, 'approveFeedbackApproved', { host: req.host }), 'success');
   } else if (req.status === 'denied') {
@@ -374,6 +374,28 @@ async function denyCurrentRequest(): Promise<void> {
   }
 }
 
+async function proceedApprovedDnr(): Promise<void> {
+  if (!currentRequest || currentRequest.status !== 'approved' || currentRequest.source !== 'dnr') return;
+  const proceedBtn = $('btn-proceed') as HTMLButtonElement;
+  proceedBtn.disabled = true;
+  try {
+    const res = (await chrome.runtime.sendMessage({
+      type: 'PROCEED_APPROVED_DNR',
+      requestId: currentRequest.requestId,
+    })) as { ok: boolean; error?: string };
+    if (!res?.ok) {
+      proceedBtn.disabled = false;
+      setFeedback(res?.error || t(currentLocale, 'approveFeedbackProceedError'), 'error');
+    }
+  } catch (err) {
+    proceedBtn.disabled = false;
+    setFeedback(
+      err instanceof Error ? err.message : t(currentLocale, 'approveFeedbackProceedError'),
+      'error'
+    );
+  }
+}
+
 async function init(): Promise<void> {
   applyStaticLabels(currentLocale);
 
@@ -473,6 +495,9 @@ $('btn-approve').addEventListener('click', () => {
 });
 $('btn-deny').addEventListener('click', () => {
   void denyCurrentRequest();
+});
+$('btn-proceed').addEventListener('click', () => {
+  void proceedApprovedDnr();
 });
 $('toggle-external-qr').addEventListener('change', () => {
   updateApproveButtonLabel();

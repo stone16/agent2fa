@@ -217,4 +217,64 @@ describe('ApprovalManager — fail-closed state machine, 60s single-use grant & 
     assert.ok(editorialAllow.condition.excludedRequestDomains?.includes('checkout.stripe.com'));
     assert.match(editorialAllow.condition.regexFilter ?? '', /\[a-z\]\{2\}\(\?:-\[a-z\]\{2,4\}\)\?/);
   });
+
+  it('deduplicates repeated pending requests for the same (tabId, host, actionHash) (N2) and preserves targetOrigin for DNR proceed (R2-N1)', async () => {
+    let now = 1_700_000_000_000;
+    const manager = new ApprovalManager(new MemoryStorageAdapter(), () => now);
+
+    const first = await manager.createOrReusePendingRequest({
+      tabId: 42,
+      host: 'checkout.stripe.com',
+      pathname: '/c/pay/cs_live_testtoken123456',
+      targetOrigin: 'https://checkout.stripe.com',
+      sanitizedUrl: 'https://checkout.stripe.com/c/pay/cs_live_testtoken123456?secret=sk_live_abc1234567890',
+      category: 'payment_form',
+      ruleId: 'pay.form.card_field',
+      actionText: 'Payment card field input [REDACTED_CARD]',
+      reason: 'Blocked card field input',
+      source: 'form',
+    });
+    assert.equal(first.reused, false);
+    // Display URL is strictly redacted while unredacted pathname + targetOrigin stay internal for DNR proceed
+    assert.equal(first.request.sanitizedUrl, 'https://checkout.stripe.com/c/pay/[REDACTED_TOKEN]');
+    assert.equal(first.request.pathname, '/c/pay/cs_live_testtoken123456');
+    assert.equal(first.request.targetOrigin, 'https://checkout.stripe.com');
+
+    // Second & third keystrokes on same tab/host/actionHash MUST reuse the exact same pending requestId
+    const second = await manager.createOrReusePendingRequest({
+      tabId: 42,
+      host: 'checkout.stripe.com',
+      pathname: '/c/pay/cs_live_testtoken123456',
+      targetOrigin: 'https://checkout.stripe.com',
+      sanitizedUrl: 'https://checkout.stripe.com/c/pay/cs_live_testtoken123456',
+      category: 'payment_form',
+      ruleId: 'pay.form.card_field',
+      actionText: 'Payment card field input [REDACTED_CARD]',
+      reason: 'Blocked card field input',
+      source: 'form',
+    });
+    assert.equal(second.reused, true);
+    assert.equal(second.request.requestId, first.request.requestId);
+
+    // Different tabId MUST get its own pending request
+    const otherTab = await manager.createOrReusePendingRequest({
+      tabId: 99,
+      host: 'checkout.stripe.com',
+      pathname: '/c/pay/cs_live_testtoken123456',
+      targetOrigin: 'https://checkout.stripe.com',
+      sanitizedUrl: 'https://checkout.stripe.com/c/pay/cs_live_testtoken123456',
+      category: 'payment_form',
+      ruleId: 'pay.form.card_field',
+      actionText: 'Payment card field input [REDACTED_CARD]',
+      reason: 'Blocked card field input',
+      source: 'form',
+    });
+    assert.equal(otherTab.reused, false);
+    assert.notEqual(otherTab.request.requestId, first.request.requestId);
+
+    // Audit log must only contain 1 blocked entry for tab 42 (not spammed on keystroke #2)
+    const state = await manager.getState();
+    assert.equal(state.auditLog.length, 2);
+    assert.ok(state.auditLog.every((e) => !e.sanitizedUrl.includes('cs_live_testtoken123456')));
+  });
 });

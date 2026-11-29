@@ -3,6 +3,7 @@ import {
   GuardEngine,
   computeActionHash,
   extractHost,
+  normalizeHttpUrl,
   normalizePathname,
   sanitizeUrl,
 } from '@agent2fa/rules';
@@ -57,6 +58,8 @@ const challengeTickets = new Map<string, WebAuthnChallengeTicket>();
 const keepalivePorts = new Map<chrome.runtime.Port, string | null>();
 const automationSignals = new Map<number, AutomationSignal>();
 const briefDnrUnlocks = new Map<string, BriefDnrUnlock>();
+const approvalTabByRequestId = new Map<string, number>();
+const inFlightApprovalTabOpens = new Map<string, Promise<void>>();
 
 let telegramPollRunning = false;
 let telegramPollAbort: AbortController | null = null;
@@ -109,6 +112,7 @@ function redactSettingsForUi(settings: ExtensionSettings): RedactedExtensionSett
       enabled: settings.telegram.enabled,
       hasBotToken: Boolean(settings.telegram.botToken),
       chatId: settings.telegram.chatId,
+      authorizedUserId: settings.telegram.authorizedUserId || '',
       apiBase: settings.telegram.apiBase,
       lastUpdateId: settings.telegram.lastUpdateId,
     },
@@ -237,13 +241,69 @@ function broadcastRequestUpdate(request: ApprovalRequest): void {
   }
 }
 
-async function openApprovalPage(request: ApprovalRequest): Promise<void> {
+async function focusOrCreateApprovalTab(request: ApprovalRequest): Promise<void> {
   const url = chrome.runtime.getURL(`approve.html?req=${encodeURIComponent(request.requestId)}`);
   try {
-    await chrome.tabs.create({ url, active: true });
+    // 1. Check tracked tab ID first
+    const trackedTabId = approvalTabByRequestId.get(request.requestId);
+    if (typeof trackedTabId === 'number') {
+      try {
+        const tab = await chrome.tabs.get(trackedTabId);
+        if (tab.id !== undefined) {
+          await chrome.tabs.update(tab.id, { active: true });
+          if (typeof tab.windowId === 'number') {
+            await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
+          }
+          return;
+        }
+      } catch {
+        approvalTabByRequestId.delete(request.requestId);
+      }
+    }
+
+    // 2. Fallback scan across tabs (survives MV3 Service Worker restarts)
+    const approvePrefix = chrome.runtime.getURL('approve.html');
+    const tabs = await chrome.tabs.query({});
+    const existing = tabs.find((t) => {
+      if (typeof t.id !== 'number' || typeof t.url !== 'string' || !t.url.startsWith(approvePrefix)) {
+        return false;
+      }
+      try {
+        return new URL(t.url).searchParams.get('req') === request.requestId;
+      } catch {
+        return false;
+      }
+    });
+    if (existing && typeof existing.id === 'number') {
+      approvalTabByRequestId.set(request.requestId, existing.id);
+      await chrome.tabs.update(existing.id, { active: true });
+      if (typeof existing.windowId === 'number') {
+        await chrome.windows.update(existing.windowId, { focused: true }).catch(() => undefined);
+      }
+      return;
+    }
+
+    // 3. Create a single approval tab and track its ID
+    const created = await chrome.tabs.create({ url, active: true });
+    if (typeof created.id === 'number') {
+      approvalTabByRequestId.set(request.requestId, created.id);
+    }
   } catch {
     // Ignore tab open errors in restricted contexts
   }
+}
+
+async function openApprovalPage(request: ApprovalRequest): Promise<void> {
+  const inFlight = inFlightApprovalTabOpens.get(request.requestId);
+  if (inFlight) {
+    await inFlight;
+    return;
+  }
+  const op = focusOrCreateApprovalTab(request).finally(() => {
+    inFlightApprovalTabOpens.delete(request.requestId);
+  });
+  inFlightApprovalTabOpens.set(request.requestId, op);
+  await op;
 }
 
 async function ensureTelegramPolling(): Promise<void> {
@@ -345,7 +405,16 @@ async function createOrReuseDnrRequest(blockedUrl: string, tabId: number | null)
   const decision = engine.checkUrl(blockedUrl);
   const sanitized = decision.sanitizedUrl || sanitizeUrl(blockedUrl);
   const host = decision.host || extractHost(blockedUrl);
-  const pathname = decision.pathname || normalizePathname('/');
+  let pathname = decision.pathname || normalizePathname('/');
+  let targetOrigin: string | undefined;
+
+  try {
+    const parsed = normalizeHttpUrl(blockedUrl);
+    pathname = parsed.pathname;
+    targetOrigin = `${parsed.scheme}://${parsed.host}${parsed.port ? `:${parsed.port}` : ''}`;
+  } catch {
+    targetOrigin = host ? `https://${host}` : undefined;
+  }
 
   const actionText = `Navigate to ${host}${pathname}`;
   const actionHash = await computeActionHash({
@@ -355,24 +424,11 @@ async function createOrReuseDnrRequest(blockedUrl: string, tabId: number | null)
     actionText,
   });
 
-  const now = Date.now();
-  const existing = Object.values(state.pendingRequests).find(
-    (r) =>
-      r.status === 'pending' &&
-      r.source === 'dnr' &&
-      r.host === host &&
-      r.pathname === pathname &&
-      r.tabId === tabId &&
-      now - r.createdAt < 10_000
-  );
-  if (existing) {
-    return existing;
-  }
-
-  const req = await approvalManager.createRequest({
+  const { request: req, reused } = await approvalManager.createOrReusePendingRequest({
     tabId,
     host,
     pathname,
+    targetOrigin,
     sanitizedUrl: sanitized,
     category: decision.category ?? 'payment_url',
     ruleId: decision.ruleId || 'pay.url.dnr_redirect',
@@ -381,9 +437,48 @@ async function createOrReuseDnrRequest(blockedUrl: string, tabId: number | null)
     source: 'dnr',
     actionHash,
   });
-  await syncAllProtectionLayers();
-  await notifyOutOfBandChannels(req);
+  if (!reused) {
+    await syncAllProtectionLayers();
+    await notifyOutOfBandChannels(req);
+  }
   return req;
+}
+
+function buildApprovedDnrTargetUrl(
+  grant: { host: string; pathname: string; targetOrigin?: string },
+  fallbackSanitizedUrl?: string
+): string | null {
+  const expectedHost = extractHost(grant.host);
+  if (!expectedHost) return null;
+
+  let origin = grant.targetOrigin;
+  if (!origin && fallbackSanitizedUrl) {
+    try {
+      const u = new URL(fallbackSanitizedUrl);
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.hostname.toLowerCase() === expectedHost) {
+        origin = u.origin;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!origin) {
+    origin = `https://${expectedHost}`;
+  }
+
+  try {
+    const normalizedPath = normalizePathname(grant.pathname || '/');
+    const candidate = new URL(`${origin}${normalizedPath}`);
+    if (candidate.protocol !== 'https:' && candidate.protocol !== 'http:') {
+      return null;
+    }
+    if (candidate.hostname.toLowerCase().replace(/\.+$/, '') !== expectedHost) {
+      return null;
+    }
+    return candidate.toString();
+  } catch {
+    return null;
+  }
 }
 
 const CONTENT_SCRIPT_ALLOWED_MESSAGES = new Set<RuntimeMessage['type']>([
@@ -539,8 +634,8 @@ async function handleMessage(
         };
       }
 
-      // 2. Otherwise fail-closed: create pending approval request & open out-of-band approval page
-      const req = await approvalManager.createRequest({
+      // 2. Otherwise fail-closed: create or reuse pending approval request (N2 dedup) & focus single approve tab
+      const { request: req, reused } = await approvalManager.createOrReusePendingRequest({
         tabId,
         host: payload.host,
         pathname: payload.pathname,
@@ -554,13 +649,16 @@ async function handleMessage(
         actionHash: payload.actionHash,
       });
 
-      await syncAllProtectionLayers();
-      await notifyOutOfBandChannels(req);
+      if (!reused) {
+        await syncAllProtectionLayers();
+        await notifyOutOfBandChannels(req);
+      }
       await openApprovalPage(req);
 
       return {
         decision: 'blocked',
         replayed: consumed.reason === 'replayed',
+        reused,
       };
     }
 
@@ -681,6 +779,53 @@ async function handleMessage(
       return { ok: true, request: denied.request };
     }
 
+    case 'PROCEED_APPROVED_DNR': {
+      // R2-N1: Trusted extension-only navigation using SW-stored unredacted host + pathname
+      // (never trusts a client-supplied URL; keeps UI display strictly redacted).
+      const dnrGrants = await approvalManager.listActiveDnrGrants();
+      const grant = dnrGrants.find((g) => g.requestId === msg.requestId);
+      if (!grant) {
+        return { ok: false, error: 'No active approved navigation grant (expired or already used)' };
+      }
+
+      const req = await approvalManager.getRequest(msg.requestId);
+      const targetUrl = buildApprovedDnrTargetUrl(grant, req?.sanitizedUrl);
+      if (!targetUrl) {
+        return { ok: false, error: 'Invalid stored navigation target (fail-closed)' };
+      }
+
+      let targetTabId: number | null = null;
+      if (typeof grant.tabId === 'number' && grant.tabId >= 0) {
+        try {
+          await chrome.tabs.get(grant.tabId);
+          targetTabId = grant.tabId;
+        } catch {
+          targetTabId = null;
+        }
+      }
+
+      if (targetTabId === null && typeof sender.tab?.id === 'number' && sender.tab.id >= 0) {
+        targetTabId = sender.tab.id;
+        await approvalManager.updateGrantTabId(grant.grantId, targetTabId);
+        await syncAllProtectionLayers();
+      }
+
+      if (targetTabId !== null) {
+        await chrome.tabs.update(targetTabId, { url: targetUrl, active: true });
+        return { ok: true, tabId: targetTabId };
+      }
+
+      // Last resort if both original tab and sender tab are unavailable: open blank tab, bind DNR rule, then navigate.
+      const created = await chrome.tabs.create({ url: 'about:blank', active: true });
+      if (typeof created.id !== 'number') {
+        return { ok: false, error: 'Could not open tab for approved navigation' };
+      }
+      await approvalManager.updateGrantTabId(grant.grantId, created.id);
+      await syncAllProtectionLayers();
+      await chrome.tabs.update(created.id, { url: targetUrl, active: true });
+      return { ok: true, tabId: created.id };
+    }
+
     case 'TEST_TELEGRAM': {
       const state = await approvalManager.getState();
       const locale = resolveLocale(state.settings.language);
@@ -795,6 +940,15 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       await syncAllProtectionLayers();
     }
   });
+});
+
+chrome.tabs.onRemoved.addListener((removedTabId) => {
+  for (const [reqId, tabId] of approvalTabByRequestId.entries()) {
+    if (tabId === removedTabId) {
+      approvalTabByRequestId.delete(reqId);
+    }
+  }
+  automationSignals.delete(removedTabId);
 });
 
 chrome.permissions.onAdded.addListener(() => {

@@ -97,6 +97,8 @@ function applyStaticLabels(locale: Locale): void {
   $('btn-save-channels').textContent = t(locale, 'optionsBtnSave');
   $('btn-test-telegram').textContent = t(locale, 'optionsBtnSendTest');
   $('summary-advanced').textContent = t(locale, 'optionsAdvancedSummary');
+  $('label-tg-authorized-user').textContent = t(locale, 'optionsTelegramAuthUserLabel');
+  ($('tg-authorized-user-id') as HTMLInputElement).placeholder = t(locale, 'optionsTelegramAuthUserPlaceholder');
   $('label-tg-api-base').textContent = t(locale, 'optionsTelegramApiBase');
   $('title-webhook').textContent = t(locale, 'optionsWebhookTitle');
   $('desc-webhook').textContent = t(locale, 'optionsWebhookDesc');
@@ -251,6 +253,7 @@ function renderState(state: OptionsState): void {
     ? t(currentLocale, 'optionsTelegramTokenSaved')
     : t(currentLocale, 'optionsTelegramTokenEmpty');
   ($('tg-chat-id') as HTMLInputElement).value = state.settings.telegram.chatId;
+  ($('tg-authorized-user-id') as HTMLInputElement).value = state.settings.telegram.authorizedUserId || '';
   ($('tg-api-base') as HTMLInputElement).value = state.settings.telegram.apiBase;
   syncTelegramFieldState();
 
@@ -525,6 +528,7 @@ $('btn-save-channels').addEventListener('click', async () => {
   const tgEnabled = ($('tg-enabled') as HTMLInputElement).checked;
   const tgToken = ($('tg-token') as HTMLInputElement).value.trim();
   const tgChatId = ($('tg-chat-id') as HTMLInputElement).value.trim();
+  const tgAuthorizedUserId = ($('tg-authorized-user-id') as HTMLInputElement).value.trim();
   const tgApiBase = ($('tg-api-base') as HTMLInputElement).value.trim() || 'https://api.telegram.org';
 
   if (tgEnabled && tgApiBase.startsWith('https://api.telegram.org')) {
@@ -542,6 +546,7 @@ $('btn-save-channels').addEventListener('click', async () => {
         enabled: tgEnabled,
         botToken: tgToken,
         chatId: tgChatId,
+        authorizedUserId: tgAuthorizedUserId,
         apiBase: tgApiBase,
         lastUpdateId: currentState?.settings.telegram.lastUpdateId ?? 0,
       },

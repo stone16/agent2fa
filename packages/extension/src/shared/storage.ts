@@ -27,6 +27,7 @@ export function createDefaultSettings(): ExtensionSettings {
       enabled: false,
       botToken: '',
       chatId: '',
+      authorizedUserId: '',
       apiBase: 'https://api.telegram.org',
       lastUpdateId: 0,
     },
@@ -97,6 +98,11 @@ export function mergeSettings(
       enabled: patch.telegram?.enabled ?? current.telegram.enabled,
       botToken: patch.telegram?.botToken ?? current.telegram.botToken,
       chatId: patch.telegram?.chatId ?? current.telegram.chatId,
+      authorizedUserId: (
+        patch.telegram?.authorizedUserId ??
+        current.telegram.authorizedUserId ??
+        ''
+      ).trim(),
       apiBase: (patch.telegram?.apiBase ?? current.telegram.apiBase).replace(/\/+$/, '') || 'https://api.telegram.org',
       lastUpdateId: patch.telegram?.lastUpdateId ?? current.telegram.lastUpdateId,
     },

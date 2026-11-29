@@ -7,6 +7,7 @@ export interface TelegramCallbackEvent {
   action: 'approve' | 'deny';
   requestId: string;
   chatId: string;
+  fromUserId?: string;
   updateId: number;
 }
 
@@ -121,6 +122,9 @@ interface TelegramUpdateItem {
   update_id: number;
   callback_query?: {
     id: string;
+    from?: {
+      id: number | string;
+    };
     data?: string;
     message?: {
       chat?: {
@@ -165,6 +169,7 @@ export async function pollTelegramCallbacks(
     let nextOffset = offset;
     const events: TelegramCallbackEvent[] = [];
     const expectedChatId = String(config.chatId).trim();
+    const expectedUserId = String(config.authorizedUserId ?? '').trim();
 
     for (const item of payload.result) {
       if (typeof item.update_id === 'number' && item.update_id >= nextOffset) {
@@ -177,6 +182,11 @@ export async function pollTelegramCallbacks(
       if (!incomingChatId || incomingChatId !== expectedChatId) {
         continue;
       }
+      // R2-N3: Optional strict user allowlist verification (essential for group chats).
+      const incomingUserId = String(cb.from?.id ?? '').trim();
+      if (expectedUserId && (!incomingUserId || incomingUserId !== expectedUserId)) {
+        continue;
+      }
       const match = /^(approve|deny):([a-f0-9]{16,64})$/i.exec(cb.data.trim());
       if (!match) continue;
       events.push({
@@ -184,6 +194,7 @@ export async function pollTelegramCallbacks(
         action: match[1]!.toLowerCase() as 'approve' | 'deny',
         requestId: match[2]!,
         chatId: incomingChatId,
+        fromUserId: incomingUserId || undefined,
         updateId: item.update_id,
       });
     }

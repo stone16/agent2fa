@@ -72,6 +72,7 @@ function startFixtureServer() {
             <p>Total due today: <strong>$1,999.00</strong></p>
             <form id="pay-form" action="/checkout" method="POST">
               <input type="hidden" name="amount" value="1999" />
+              <input id="card-input" type="text" autocomplete="cc-number" placeholder="Card number" />
               <button id="pay" type="submit">Pay $1,999.00</button>
             </form>
             <button id="delete-repo" type="button" onclick="window.__deleted = (window.__deleted || 0) + 1">Delete this repository</button>
@@ -237,7 +238,7 @@ async function runAllE2E() {
     // -------------------------------------------------------------------------
     // Pre-check: Unmodified production dist/ hard-blocks /checkout via DNR EVEN WITHOUT localhost host_permission
     // -------------------------------------------------------------------------
-    console.log('\n[E2E 0/8] Unmodified production manifest DNR hard-block (no localhost host_permission)...');
+    console.log('\n[E2E 0/10] Unmodified production manifest DNR hard-block (no localhost host_permission)...');
     const prodChrome = await launchIsolatedChromeWithExtension(prodDistDir);
     try {
       const { sessionId } = await createPageSession(prodChrome.cdp, `${fixture.baseUrl}/shop`);
@@ -271,7 +272,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 1: MAIN-world tamper resistance
       // =======================================================================
-      console.log('\n[E2E 1/8] MAIN-world tamper resistance...');
+      console.log('\n[E2E 1/10] MAIN-world tamper resistance...');
       const shop1 = await createPageSession(cdp, 'about:blank');
       await cdp.send(
         'Page.addScriptToEvaluateOnNewDocument',
@@ -307,7 +308,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 2: Network DNR hard-block (fetch POST + sendBeacon [B2] + form.submit)
       // =======================================================================
-      console.log('\n[E2E 2/8] Network DNR hard-block (fetch POST + sendBeacon [B2] + form.submit)...');
+      console.log('\n[E2E 2/10] Network DNR hard-block (fetch POST + sendBeacon [B2] + form.submit)...');
       const shop2 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
       await waitFor(() => evalInSession(cdp, shop2.sessionId, 'Boolean(document.getElementById("pay-form"))'), {
         label: '/shop ready for DNR test',
@@ -344,7 +345,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 3: main_frame checkout redirect / transparent payload display + iframe frame-bust (N5)
       // =======================================================================
-      console.log('\n[E2E 3/8] main_frame checkout DNR redirect, sanitized payload & approve.html frame-bust (N5)...');
+      console.log('\n[E2E 3/10] main_frame checkout DNR redirect, sanitized payload & approve.html frame-bust (N5)...');
       const navTab = await createPageSession(cdp, `${fixture.baseUrl}/checkout?token=sk_live_SECRET1234567890`);
       await waitFor(
         async () => {
@@ -421,7 +422,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 4: Full WebAuthn E2E + B1 Unconsumed-Grant Network Isolation + Single-Use Replay Rejection
       // =======================================================================
-      console.log('\n[E2E 4/8] Full WebAuthn E2E + B1 unconsumed-grant fetch isolation + single-use replay rejection...');
+      console.log('\n[E2E 4/10] Full WebAuthn E2E + B1 unconsumed-grant fetch isolation + single-use replay rejection...');
       const shop4 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
       await waitFor(() => evalInSession(cdp, shop4.sessionId, 'Boolean(document.getElementById("pay"))'), {
         label: '/shop ready for WebAuthn E2E',
@@ -554,7 +555,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 5: Mocked BYO Telegram Bot API E2E (Approve & Deny + Keepalive Port)
       // =======================================================================
-      console.log('\n[E2E 5/8] Mocked BYO Telegram Bot API E2E (Approve & Deny + keepalive port)...');
+      console.log('\n[E2E 5/10] Mocked BYO Telegram Bot API E2E (Approve & Deny + keepalive port)...');
       const optTab = await createPageSession(cdp, `chrome-extension://${extensionId}/options.html`);
       const mockSecretToken = '999999:E2E_MOCK_BOT_TOKEN_1234567890';
       await evalInSession(
@@ -662,7 +663,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 6: Zero-False-Positive Regression (incl. N8 /en-us/docs/billing/pay)
       // =======================================================================
-      console.log('\n[E2E 6/8] Zero-false-positive regression (/blog, /docs, /en-us/docs [N8], ?q=stripe+checkout, safe buttons)...');
+      console.log('\n[E2E 6/10] Zero-false-positive regression (/blog, /docs, /en-us/docs [N8], ?q=stripe+checkout, safe buttons)...');
       const safeUrls = [
         `${fixture.baseUrl}/blog/stripe-checkout`,
         `${fixture.baseUrl}/docs/billing/pay`,
@@ -690,7 +691,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 7: B3 Regression — Open Shadow DOM Payment Button Interception
       // =======================================================================
-      console.log('\n[E2E 7/8] B3 Regression — Open Shadow DOM <pay-btn> payment button intercepted...');
+      console.log('\n[E2E 7/10] B3 Regression — Open Shadow DOM <pay-btn> payment button intercepted...');
       const shop7 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
       await waitFor(
         () =>
@@ -740,7 +741,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 8: N1 Regression — Content Script Isolation (No storage.local Bot Token, Privileged Messages Rejected)
       // =======================================================================
-      console.log('\n[E2E 8/8] N1 Regression — Content script cannot read Bot Token or send privileged messages...');
+      console.log('\n[E2E 8/10] N1 Regression — Content script cannot read Bot Token or send privileged messages...');
       const shop8 = await createPageSession(cdp, 'about:blank');
       let isolatedContextId = null;
       const offCtx = cdp.onEvent((evt) => {
@@ -800,7 +801,205 @@ async function runAllE2E() {
       console.log(`  PASS: Content script isolated (storageError=${probeVal.storageError || 'empty'}, privileged messages rejected, agentMode=true).`);
       await cdp.send('Target.closeTarget', { targetId: shop8.targetId });
 
-      console.log('\nALL 8 ADVERSARIAL E2E SCENARIOS + PROD PRE-CHECK PASSED!\n');
+      // =======================================================================
+      // Scenario 9: R2-N1 Regression — PROCEED_APPROVED_DNR navigates token-bearing path ONCE then re-locks
+      // =======================================================================
+      console.log('\n[E2E 9/10] R2-N1 Regression — PROCEED_APPROVED_DNR navigates token-bearing path once then re-locks...');
+      const hitsBeforeR2N1 = fixture.state.checkoutHits;
+      const tokenPath = '/checkout/cs_live_testtoken123456';
+      const dnrTokenTab = await createPageSession(cdp, `${fixture.baseUrl}${tokenPath}?sig=sk_live_secret9999999999`);
+      await waitFor(
+        async () => {
+          const url = await evalInSession(cdp, dnrTokenTab.sessionId, 'location.href');
+          return url.startsWith(`chrome-extension://${extensionId}/approve.html`);
+        },
+        { label: 'token-bearing /checkout/cs_live_... redirected to approve.html' }
+      );
+
+      // Verify UI displays strictly redacted URL (never raw cs_live token)
+      const dnrView = await waitFor(
+        async () => {
+          const urlText = await evalInSession(cdp, dnrTokenTab.sessionId, 'document.getElementById("payload-url")?.textContent');
+          const reqShort = await evalInSession(cdp, dnrTokenTab.sessionId, 'document.getElementById("payload-reqid")?.textContent');
+          if (urlText && urlText !== '—' && reqShort && reqShort !== '—') return { urlText, reqShort };
+          return null;
+        },
+        { label: 'approve.html loaded redacted token-bearing URL' }
+      );
+      assert.equal(dnrView.urlText.includes('cs_live_testtoken123456'), false, 'R2-N1: UI URL must remain redacted');
+      assert.equal(dnrView.urlText.includes('[REDACTED_TOKEN]'), true, 'R2-N1: UI URL must show [REDACTED_TOKEN]');
+      assert.equal(fixture.state.checkoutHits - hitsBeforeR2N1, 0, 'Must not hit server before approval');
+
+      // Approve via WebAuthn on this tab (reusing enrolled passkey via virtual authenticator)
+      await cdp.send('WebAuthn.enable', {}, dnrTokenTab.sessionId);
+      await cdp.send(
+        'WebAuthn.addVirtualAuthenticator',
+        {
+          options: {
+            protocol: 'ctap2',
+            transport: 'internal',
+            hasResidentKey: true,
+            hasUserVerification: true,
+            isUserVerified: true,
+          },
+        },
+        dnrTokenTab.sessionId
+      );
+
+      // Re-enroll fresh credential on this virtual authenticator for clean verification
+      await evalInSession(
+        cdp,
+        dnrTokenTab.sessionId,
+        `(async () => {
+          window.__r2n1PreReload = true;
+          await chrome.runtime.sendMessage({ type: 'SAVE_WEBAUTHN_CREDENTIAL', credential: null });
+        })()`
+      );
+      await cdp.send('Page.reload', {}, dnrTokenTab.sessionId);
+      await waitFor(
+        () =>
+          evalInSession(
+            cdp,
+            dnrTokenTab.sessionId,
+            '!window.__r2n1PreReload && document.getElementById("btn-approve")?.dataset?.enrolled === "false" && document.getElementById("payload-url")?.textContent?.includes("[REDACTED_TOKEN]")'
+          ),
+        { label: 'approve.html reloaded cleanly for R2-N1 WebAuthn' }
+      );
+
+      // First click enrolls passkey on this virtual authenticator
+      await clickSelectorWithMouse(cdp, dnrTokenTab.sessionId, '#btn-approve');
+      await waitFor(
+        () =>
+          evalInSession(
+            cdp,
+            dnrTokenTab.sessionId,
+            'document.getElementById("btn-approve")?.dataset?.enrolled === "true"'
+          ),
+        { label: 'R2-N1 passkey enrolled' }
+      );
+      // Second click approves DNR request
+      await clickSelectorWithMouse(cdp, dnrTokenTab.sessionId, '#btn-approve');
+      await waitFor(
+        () =>
+          evalInSession(
+            cdp,
+            dnrTokenTab.sessionId,
+            'document.getElementById("status-badge")?.dataset?.status === "approved" && !document.getElementById("proceed-wrap")?.hidden'
+          ),
+        { label: 'R2-N1 approved and Continue button visible' }
+      );
+
+      // Click Continue to site -> triggers PROCEED_APPROVED_DNR -> navigates to exact unredacted path ONCE!
+      await clickSelectorWithMouse(cdp, dnrTokenTab.sessionId, '#btn-proceed');
+      await waitFor(
+        async () => {
+          const cur = await evalInSession(cdp, dnrTokenTab.sessionId, 'location.href');
+          return cur === `${fixture.baseUrl}${tokenPath}`;
+        },
+        { timeoutMs: 8000, label: 'PROCEED_APPROVED_DNR navigated cleanly to exact unredacted token path' }
+      );
+      await waitFor(() => fixture.state.checkoutHits === hitsBeforeR2N1 + 1, {
+        label: 'token-bearing checkout path hit server exactly once',
+      });
+      assert.equal(fixture.state.checkoutHits, hitsBeforeR2N1 + 1);
+      assert.equal(fixture.state.checkoutRequests.at(-1)?.path, tokenPath);
+
+      // Wait briefly for onUpdated grant consumption + DNR relock, then revisit same token path -> MUST redirect back to approve.html!
+      await new Promise((r) => setTimeout(r, 400));
+      await cdp.send('Page.navigate', { url: `${fixture.baseUrl}${tokenPath}` }, dnrTokenTab.sessionId);
+      await waitFor(
+        async () => {
+          const cur = await evalInSession(cdp, dnrTokenTab.sessionId, 'location.href');
+          return cur.startsWith(`chrome-extension://${extensionId}/approve.html`);
+        },
+        { label: 're-locked token-bearing path redirected back to approve.html' }
+      );
+      assert.equal(
+        fixture.state.checkoutHits,
+        hitsBeforeR2N1 + 1,
+        'R2-N1: Second navigation to token-bearing path MUST NOT hit server after single-use consumption'
+      );
+      console.log('  PASS: PROCEED_APPROVED_DNR navigated exact unredacted cs_live path once (hits+1), then re-locked.');
+      await cdp.send('Target.closeTarget', { targetId: dnrTokenTab.targetId });
+
+      // =======================================================================
+      // Scenario 10: N2 Regression — Repeated clicks / card-field keystrokes reuse single pending request & single approve tab
+      // =======================================================================
+      console.log('\n[E2E 10/10] N2 Regression — Repeated card-field inputs & clicks reuse single pending request & single approve tab...');
+      // Close any leftover approve.html tabs before counting
+      const { targetInfos: preN2Targets } = await cdp.send('Target.getTargets');
+      for (const t of preN2Targets) {
+        if (t.type === 'page' && t.url.startsWith(`chrome-extension://${extensionId}/approve.html`)) {
+          await cdp.send('Target.closeTarget', { targetId: t.targetId }).catch(() => undefined);
+        }
+      }
+
+      const shop10 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
+      await waitFor(() => evalInSession(cdp, shop10.sessionId, 'Boolean(document.getElementById("card-input"))'), {
+        label: '/shop ready for N2 dedup test',
+      });
+
+      // Fire 5 rapid input events into the cc-number field (simulating typing a card number)
+      await evalInSession(
+        cdp,
+        shop10.sessionId,
+        `(() => {
+          const input = document.getElementById('card-input');
+          for (const v of ['4', '42', '424', '4242', '4242 4242']) {
+            input.value = v;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        })()`
+      );
+
+      const cardApprove = await waitFor(
+        async () => {
+          const { targetInfos } = await cdp.send('Target.getTargets');
+          return targetInfos.find(
+            (t) => t.type === 'page' && t.url.startsWith(`chrome-extension://${extensionId}/approve.html`)
+          );
+        },
+        { label: 'single approve.html opened for card-field inputs' }
+      );
+      await new Promise((r) => setTimeout(r, 400));
+
+      const { targetInfos: afterCardTargets } = await cdp.send('Target.getTargets');
+      const cardApproveTabs = afterCardTargets.filter(
+        (t) => t.type === 'page' && t.url.startsWith(`chrome-extension://${extensionId}/approve.html`)
+      );
+      assert.equal(
+        cardApproveTabs.length,
+        1,
+        `N2: Expected exactly 1 approve tab after 5 card-field inputs, got ${cardApproveTabs.length}`
+      );
+      const cardReqId = new URL(cardApprove.url).searchParams.get('req');
+      if (cardReqId) seenReqIds.add(cardReqId);
+
+      // Fire 2 more card-field inputs and confirm STILL only 1 approve tab with the exact same reqId!
+      await evalInSession(
+        cdp,
+        shop10.sessionId,
+        `(() => {
+          const input = document.getElementById('card-input');
+          input.value = '4242 4242 4242';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.value = '4242 4242 4242 4242';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`
+      );
+      await new Promise((r) => setTimeout(r, 400));
+      const { targetInfos: afterMoreCardTargets } = await cdp.send('Target.getTargets');
+      const cardApproveTabs2 = afterMoreCardTargets.filter(
+        (t) => t.type === 'page' && t.url.startsWith(`chrome-extension://${extensionId}/approve.html`)
+      );
+      assert.equal(cardApproveTabs2.length, 1, 'N2: Additional card-field keystrokes must reuse the single approve tab');
+      assert.equal(new URL(cardApproveTabs2[0].url).searchParams.get('req'), cardReqId);
+
+      await cdp.send('Target.closeTarget', { targetId: cardApprove.targetId });
+      await cdp.send('Target.closeTarget', { targetId: shop10.targetId });
+      console.log('  PASS: 7 card-field input events reused 1 pending request and 1 approve.html tab.');
+
+      console.log('\nALL 10 ADVERSARIAL E2E SCENARIOS + PROD PRE-CHECK PASSED!\n');
     } finally {
       await chrome.close();
     }

@@ -1,0 +1,206 @@
+{
+  "version": "1.0.0",
+  "schema": "agent2fa.rules.v1",
+  "alignedWith": "stone16/orca-automations#131",
+  "editorialPathPattern": "^/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?(?:blog|blogs|docs|doc|documentation|guide|guides|article|articles|post|posts|news|wiki|help|support|learn|tutorial|tutorials|reference|api-docs|changelog|examples|showcase|resources|insights|academy|glossary|kb)(?:/|$)",
+  "dangerousSchemes": ["javascript:", "vbscript:"],
+  "dangerousDataUriPattern": "^data:\\s*(?:text/html|application/xhtml\\+xml)\\b",
+  "paymentUrl": {
+    "exactGatewayHosts": [
+      { "ruleId": "pay.gateway.stripe", "host": "checkout.stripe.com", "label": "Stripe Checkout gateway" },
+      { "ruleId": "pay.gateway.stripe", "host": "billing.stripe.com", "label": "Stripe Billing portal" },
+      { "ruleId": "pay.gateway.stripe", "host": "pay.stripe.com", "label": "Stripe Payment page" },
+      { "ruleId": "pay.gateway.stripe", "host": "invoice.stripe.com", "label": "Stripe Invoice payment page" },
+      { "ruleId": "pay.gateway.stripe", "host": "buy.stripe.com", "label": "Stripe Payment Link" },
+      { "ruleId": "pay.gateway.stripe", "host": "hooks.stripe.com", "label": "Stripe 3DS/payment hook" },
+      { "ruleId": "pay.gateway.stripe_link", "host": "checkout.link.com", "label": "Stripe Link checkout" },
+      { "ruleId": "pay.gateway.stripe_link", "host": "app.link.com", "label": "Stripe Link payment" },
+      { "ruleId": "pay.gateway.alipay", "host": "excashier.alipay.com", "label": "Alipay cashier" },
+      { "ruleId": "pay.gateway.alipay", "host": "mclient.alipay.com", "label": "Alipay mobile cashier" },
+      { "ruleId": "pay.gateway.alipay", "host": "unitradeadapter.alipay.com", "label": "Alipay trade adapter" },
+      { "ruleId": "pay.gateway.alipay", "host": "cashier.alipay.com", "label": "Alipay cashier" },
+      { "ruleId": "pay.gateway.wechat", "host": "pay.weixin.qq.com", "label": "WeChat Pay" },
+      { "ruleId": "pay.gateway.wechat", "host": "payapp.weixin.qq.com", "label": "WeChat Pay" },
+      { "ruleId": "pay.gateway.wechat", "host": "wx.tenpay.com", "label": "WeChat Tenpay gateway" },
+      { "ruleId": "pay.gateway.paddle", "host": "checkout.paddle.com", "label": "Paddle Checkout" },
+      { "ruleId": "pay.gateway.paddle", "host": "buy.paddle.com", "label": "Paddle Checkout" },
+      { "ruleId": "pay.gateway.dodo", "host": "checkout.dodopayments.com", "label": "Dodo Payments checkout" },
+      { "ruleId": "pay.gateway.polar", "host": "checkout.polar.sh", "label": "Polar checkout" },
+      { "ruleId": "pay.gateway.creem", "host": "checkout.creem.io", "label": "Creem checkout" },
+      { "ruleId": "pay.gateway.adyen", "host": "checkoutshopper-live.adyen.com", "label": "Adyen checkout" },
+      { "ruleId": "pay.gateway.adyen", "host": "checkoutshopper-test.adyen.com", "label": "Adyen checkout" },
+      { "ruleId": "pay.gateway.google_pay", "host": "pay.google.com", "label": "Google Pay" },
+      { "ruleId": "pay.gateway.square", "host": "checkout.square.site", "label": "Square checkout" },
+      { "ruleId": "pay.gateway.aliyun", "host": "billing.console.aliyun.com", "label": "Aliyun billing console" },
+      { "ruleId": "pay.gateway.aliyun", "host": "billing-intl.console.aliyun.com", "label": "Aliyun intl billing console" },
+      { "ruleId": "pay.gateway.aliyun", "host": "buy.aliyun.com", "label": "Aliyun purchase page" },
+      { "ruleId": "pay.gateway.aliyun", "host": "common-buy.aliyun.com", "label": "Aliyun purchase page" },
+      { "ruleId": "pay.gateway.aliyun", "host": "cashier.aliyun.com", "label": "Aliyun cashier" },
+      { "ruleId": "pay.gateway.tencent", "host": "buy.cloud.tencent.com", "label": "Tencent Cloud purchase page" },
+      { "ruleId": "pay.gateway.tencent", "host": "pay.cloud.tencent.com", "label": "Tencent Cloud cashier" },
+      { "ruleId": "pay.gateway.aws", "host": "billing.console.aws.amazon.com", "label": "AWS Billing console" },
+      { "ruleId": "pay.gateway.godaddy", "host": "cart.godaddy.com", "label": "GoDaddy cart/checkout" },
+      { "ruleId": "pay.gateway.godaddy", "host": "checkout.godaddy.com", "label": "GoDaddy checkout" }
+    ],
+    "hostRegexGateways": [
+      { "ruleId": "pay.gateway.alipay", "hostPattern": "^cashier[a-z0-9-]*\\.alipay\\.com$", "label": "Alipay cashier" },
+      { "ruleId": "pay.gateway.alipay", "hostPattern": "^cashier[a-z0-9-]*\\.alipaydev\\.com$", "label": "Alipay sandbox cashier" },
+      { "ruleId": "pay.gateway.paypal", "hostPattern": "^checkout\\.paypal\\.com$", "label": "PayPal checkout" }
+    ],
+    "hostRouteRules": [
+      {
+        "ruleId": "pay.gateway.paypal",
+        "host": "paypal.com",
+        "pathPattern": "^/(?:checkoutnow|webapps/hermes|cgi-bin/webscr|checkoutweb|ncp/payment|myaccount/transfer|pay)(?:/|$)",
+        "label": "PayPal checkout/payment route"
+      },
+      {
+        "ruleId": "pay.gateway.shop_app",
+        "host": "shop.app",
+        "pathPattern": "^/(?:checkout|pay)(?:/|$)",
+        "label": "Shop Pay checkout route"
+      },
+      {
+        "ruleId": "pay.gateway.lemonsqueezy",
+        "host": "lemonsqueezy.com",
+        "pathPattern": "/(?:checkout|buy)(?:/|$)",
+        "label": "LemonSqueezy checkout route"
+      },
+      {
+        "ruleId": "pay.gateway.square",
+        "host": "squareup.com",
+        "pathPattern": "^/checkout(?:/|$)",
+        "label": "Square checkout route"
+      },
+      {
+        "ruleId": "pay.gateway.amazon",
+        "hostPattern": "^(?:www\\.)?amazon\\.[a-z.]{2,}$",
+        "pathPattern": "^/(?:gp/buy|checkout|hz/checkout|gp/cart/desktop/go-to-checkout)(?:/|$)",
+        "label": "Amazon checkout route"
+      },
+      {
+        "ruleId": "pay.cloud.aws",
+        "hostPattern": "^[a-z0-9-]+\\.console\\.aws\\.amazon\\.com$",
+        "pathPattern": "^/(?:billing|payments)(?:/|$)",
+        "label": "AWS billing/payments console"
+      },
+      {
+        "ruleId": "pay.cloud.gcp",
+        "host": "console.cloud.google.com",
+        "pathPattern": "^/billing(?:/|$)",
+        "label": "GCP billing console"
+      },
+      {
+        "ruleId": "pay.cloud.azure",
+        "host": "portal.azure.com",
+        "pathPattern": "^/billing(?:/|$)",
+        "label": "Azure billing console"
+      },
+      {
+        "ruleId": "pay.cloud.cloudflare",
+        "host": "dash.cloudflare.com",
+        "pathPattern": "/(?:billing|domains/register|domains/transfer|registrar)(?:/|$)",
+        "label": "Cloudflare billing or registrar checkout"
+      },
+      {
+        "ruleId": "pay.cloud.vercel",
+        "host": "vercel.com",
+        "pathPattern": "/(?:settings/billing|billing)(?:/|$)",
+        "label": "Vercel billing console"
+      },
+      {
+        "ruleId": "pay.cloud.aliyun",
+        "host": "usercenter2.aliyun.com",
+        "pathPattern": "^/(?:order|billing|expense|pay)(?:/|$)",
+        "label": "Aliyun order/billing page"
+      },
+      {
+        "ruleId": "pay.cloud.tencent",
+        "host": "console.cloud.tencent.com",
+        "pathPattern": "^/(?:expense|billing|order)(?:/|$)",
+        "label": "Tencent Cloud billing/expense console"
+      },
+      {
+        "ruleId": "pay.cloud.github",
+        "host": "github.com",
+        "pathPattern": "^/(?:settings/billing|organizations/[^/]+/settings/billing|enterprises/[^/]+/billing)(?:/|$)",
+        "label": "GitHub billing settings"
+      },
+      {
+        "ruleId": "pay.registrar.namecheap",
+        "host": "namecheap.com",
+        "pathPattern": "^/(?:cart|checkout|domains/registration|domains/transfer|profile/billing)(?:/|$)",
+        "label": "Namecheap cart/checkout/billing/transfer"
+      },
+      {
+        "ruleId": "pay.registrar.godaddy",
+        "host": "godaddy.com",
+        "pathPattern": "^/(?:[a-z]{2}-[a-z]{2}/)?(?:cart|checkout|renew|domains/transfer)(?:/|$)",
+        "label": "GoDaddy cart/checkout/renewal"
+      },
+      {
+        "ruleId": "pay.registrar.porkbun",
+        "host": "porkbun.com",
+        "pathPattern": "^/(?:checkout|cart|account/billing|transfer)(?:/|$)",
+        "label": "Porkbun checkout/cart/billing/transfer"
+      },
+      {
+        "ruleId": "pay.registrar.spaceship",
+        "host": "spaceship.com",
+        "pathPattern": "^/(?:checkout|cart|billing|transfer|application/billing)(?:/|$)",
+        "label": "Spaceship checkout/cart/billing/transfer"
+      },
+      {
+        "ruleId": "pay.registrar.generic",
+        "hostPattern": "^(?:www\\.|admin\\.)?(?:gandi\\.net|name\\.com|dynadot\\.com|hover\\.com|namesilo\\.com)$",
+        "pathPattern": "/(?:checkout|cart|billing|renew|transfer|payment)(?:/|$)",
+        "label": "Domain registrar checkout/cart/renewal/transfer"
+      }
+    ],
+    "shopifyCheckoutPathPattern": "^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:\\d+/)?checkouts(?:/|$)",
+    "genericCheckoutPathPattern": "(?:^|/)(?:checkout|checkouts|cashier|pay|payment|payments/pay|payments/checkout|order/confirm|orders/confirm|order/pay|orders/pay|billing/pay|billing/checkout|billing/payment|billing/upgrade|billing/subscribe|subscribe/checkout|subscription/checkout|cart/checkout|settings/billing/payment)(?:/|$)"
+  },
+  "paymentForm": {
+    "ccAutocompleteTokens": [
+      "cc-number",
+      "cc-csc",
+      "cc-exp",
+      "cc-exp-month",
+      "cc-exp-year",
+      "cc-name",
+      "cc-given-name",
+      "cc-additional-name",
+      "cc-family-name",
+      "cc-type",
+      "transaction-amount",
+      "transaction-currency"
+    ],
+    "ccFieldAttrPattern": "(?:\\b(?:card[\\s_-]?number|cardnumber|cc[\\s_-]?num(?:ber)?|ccnumber|credit[\\s_-]?card|creditcard|debit[\\s_-]?card|card[\\s_-]?pan|(?:card[\\s_-]?)?cvv2?|(?:card[\\s_-]?)?cvc2?|csc|security[\\s_-]?code|card[\\s_-]?code|card[\\s_-]?exp(?:iry|iration)?|cc[\\s_-]?exp(?:iry|iration)?|exp[\\s_-]?date|expiration[\\s_-]?date)\\b|信用卡号|银行卡号|持卡人|安全码|卡号|有效期至|到期日)",
+    "iframePatterns": [
+      { "ruleId": "pay.iframe.stripe", "pattern": "^https?://(?:js|elements|checkout|hooks|pay)\\.stripe\\.com(?:/|$)" },
+      { "ruleId": "pay.iframe.braintree", "pattern": "^https?://(?:assets\\.braintreegateway\\.com|payments(?:\\.sandbox)?\\.braintree-api\\.com)(?:/|$)" },
+      { "ruleId": "pay.iframe.adyen", "pattern": "^https?://checkoutshopper-(?:live|test)\\.adyen\\.com(?:/|$)" },
+      { "ruleId": "pay.iframe.square", "pattern": "^https?://(?:js|pci-connect|web)\\.square(?:up|cdn)\\.com(?:/|$)" },
+      { "ruleId": "pay.iframe.paypal", "pattern": "^https?://(?:www\\.)?(?:paypal\\.com/smart/buttons|paypal\\.com/checkoutnow|paypalobjects\\.com)(?:/|$)" },
+      { "ruleId": "pay.iframe.shopify", "pattern": "^https?://(?:checkout\\.shopifycs\\.com|pay\\.shopify\\.com)(?:/|$)" },
+      { "ruleId": "pay.iframe.razorpay", "pattern": "^https?://(?:api|checkout)\\.razorpay\\.com(?:/|$)" },
+      { "ruleId": "pay.iframe.recurly", "pattern": "^https?://(?:api|js)\\.recurly\\.com(?:/|$)" },
+      { "ruleId": "pay.iframe.chargebee", "pattern": "^https?://js\\.chargebee\\.com(?:/|$)" },
+      { "ruleId": "pay.iframe.alipay_wechat", "pattern": "^https?://(?:cashier[a-z0-9-]*\\.alipay\\.com|excashier\\.alipay\\.com|pay\\.weixin\\.qq\\.com)(?:/|$)" }
+    ]
+  },
+  "paymentAction": {
+    "enPattern": "(?:^\\s*(?:pay|buy|purchase)(?:\\s+(?:now|here|order|invoice|bill|balance|with\\b.*|by\\b.*|using\\b.*|[$€£¥₹]|us\\$|hk\\$|cny|usd|eur|gbp|\\d[\\d.,]*))?\\s*$|\\b(?:pay\\s+now|pay\\s+with\\s+(?:card|apple\\s+pay|google\\s+pay|paypal|link|shop\\s+pay|alipay|wechat)|pay\\s+(?:[$€£¥₹]|us\\$|hk\\$|usd|cny|eur|gbp)?\\s*\\d[\\d.,]*|place\\s+(?:your\\s+)?order|complete\\s+order|complete\\s+purchase|complete\\s+payment|complete\\s+checkout|confirm\\s+(?:&|and)\\s+pay|confirm\\s+payment|confirm\\s+order|confirm\\s+purchase|confirm\\s+subscription|submit\\s+payment|submit\\s+order|authorize\\s+payment|process\\s+payment|make\\s+payment|buy\\s+now|buy\\s+domain|purchase\\s+(?:now|plan|domain|license|credits?|tokens?|subscription|pro|plus|item)|checkout\\s+now|proceed\\s+to\\s+(?:pay|payment|checkout)|subscribe(?:\\s+now|\\s+&\\s+pay|\\s+and\\s+pay)?|start\\s+paid\\s+plan|upgrade\\s+plan|upgrade\\s+now|add\\s+funds|top\\s+up|recharge(?:\\s+now)?|renew\\s+now|confirm\\s+renewal|register\\s+domain|complete\\s+registration|one-click\\s+buy|buy\\s+with\\s+1-click)\\b)",
+    "zhPattern": "(?:立即支付|确认支付|去支付|去付款|立即付款|确认付款|完成支付|支付订单|同意并支付|提交订单|立即购买|确认购买|确认下单|立即下单|一键下单|一键购买|免密支付|去结算|立即结算|确认结算|开通会员|立即开通|开通订阅|确认订阅|立即充值|确认充值|立即续费|确认续费|确认扣款|立即扣款|购买域名|立即注册域名)"
+  },
+  "destructiveAction": {
+    "repoPattern": "(?:\\b(?:delete\\s+this\\s+repository|delete\\s+repository|i\\s+want\\s+to\\s+delete\\s+this\\s+repository|permanently\\s+delete\\s+(?:this\\s+)?repository|delete\\s+repo)\\b|删除仓库|删除此仓库|永久删除仓库)",
+    "cloudPattern": "(?:^\\s*(?:terminate|destroy)\\s*$|\\b(?:delete\\s+(?:this\\s+)?project|shut\\s+down\\s+project|terminate\\s+(?:this\\s+)?(?:instance|instances|server|servers|cluster|vm|service|environment|node|pod|container|ec2|machine|droplet|account|subscription)|destroy\\s+(?:this\\s+)?(?:infrastructure|stack|resource|resources|cluster|instance|deployment|environment|database|bucket|project|workspace|server|vm)|delete\\s+(?:this\\s+)?bucket|empty\\s+bucket|delete\\s+(?:this\\s+)?cluster|delete\\s+(?:this\\s+)?database|drop\\s+database|delete\\s+(?:this\\s+)?instance|delete\\s+(?:this\\s+)?worker|delete\\s+(?:this\\s+)?service|delete\\s+(?:this\\s+)?organization|delete\\s+(?:my\\s+|this\\s+)?account|permanently\\s+delete)\\b|删除项目|关闭项目|删除实例|销毁实例|释放实例|终止实例|删除存储桶|清空存储桶|删除集群|删除数据库|永久删除|注销账号|删除组织)",
+    "dnsPattern": "(?:\\b(?:delete\\s+(?:dns\\s+)?record|delete\\s+dns|delete\\s+zone|delete\\s+domain|save\\s+dns(?:\\s+records?)?|update\\s+dns(?:\\s+records?)?|edit\\s+dns\\s+record|update\\s+nameservers?|change\\s+nameservers?|save\\s+nameservers?|transfer\\s+(?:this\\s+)?domain|unlock\\s+domain|request\\s+auth\\s+code)\\b|删除记录|删除解析|删除\\s*dns|保存解析|保存\\s*dns|修改\\s*dns|修改域名服务器|更新域名服务器|转移域名|域名过户)",
+    "transferSendPattern": "(?:\\b(?:send\\s+money|wire\\s+transfer|initiate\\s+transfer|confirm\\s+transfer|send\\s+wire|send\\s+funds|transfer\\s+funds|send\\s+payment)\\b|立即转账|确认转账|发起汇款|确认汇款)",
+    "dnsConsoleHostPattern": "(?:dash\\.cloudflare\\.com|namecheap\\.com|godaddy\\.com|porkbun\\.com|spaceship\\.com|dns\\.console\\.aliyun\\.com|console\\.cloud\\.tencent\\.com|console\\.aws\\.amazon\\.com)",
+    "dnsConsolePathPattern": "/(?:dns|advancedns|nameservers|route53|cns)(?:/|$)",
+    "dnsMutationShortPattern": "^\\s*(?:delete|remove|save|update|confirm|删除|保存|确认|修改)\\s*$"
+  },
+  "safeActionAllowlistPattern": "^\\s*(?:search|find|filter|save\\s+draft|存草稿|保存草稿|export\\s+csv|export\\s+json|download\\s+csv|cancel|close|dismiss|back|preview|request\\s+indexing|learn\\s+more|read\\s+more|view\\s+details|copy|copy\\s+link|refresh|reload|取消|关闭|返回|预览|搜索|查询|导出)\\s*$"
+}

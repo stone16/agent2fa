@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent2FA</title>
+    <link rel="stylesheet" href="styles/ui.css" />
+  </head>
+  <body class="popup-body">
+    <header class="popup-header">
+      <div class="popup-brand">
+        <img src="icons/icon-32.png" alt="Agent2FA" />
+        <span>Agent2FA</span>
+      </div>
+      <span class="popup-version">v0.1.0 · MV3</span>
+    </header>
+
+    <main class="popup-content">
+      <button id="agent-mode-toggle" type="button" class="mode-switch" data-armed="true" aria-pressed="true">
+        <div>
+          <div id="mode-label" class="mode-title">ARMED</div>
+          <div id="mode-sublabel" class="mode-sub">DNR network hard-block + isolated DOM interception active</div>
+        </div>
+        <div class="switch-track"><div class="switch-thumb"></div></div>
+      </button>
+
+      <div id="automation-banner" class="auto-banner" hidden></div>
+
+      <div class="stats-grid">
+        <div class="stat-tile">
+          <div class="stat-label">Guarded Scope</div>
+          <div id="stat-domains" class="stat-val">52+</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">Blocked Today</div>
+          <div id="stat-blocked" class="stat-val">0</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">Passkey (WebAuthn)</div>
+          <div id="stat-passkey" class="stat-val">Not set</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">Telegram Push</div>
+          <div id="stat-telegram" class="stat-val">Off</div>
+        </div>
+      </div>
+
+      <button id="btn-all-sites" type="button" class="btn btn-secondary btn-full">
+        Enable All-Sites Protection (1-Click)
+      </button>
+
+      <div>
+        <div class="section-heading" style="margin-bottom: 6px;">
+          <span>Recent Sanitized Events</span>
+          <button id="btn-open-options" type="button" class="link-btn">Settings &amp; Log →</button>
+        </div>
+        <ul id="recent-audit" class="audit-list">
+          <li class="audit-empty">Loading…</li>
+        </ul>
+      </div>
+
+      <div class="popup-footer">
+        <span style="color: var(--ink-faint);">Zero backend · Fail-closed</span>
+        <span class="mono" style="color: var(--ink-faint); font-size: 11px;">MIT</span>
+      </div>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

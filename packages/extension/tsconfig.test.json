@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist-test",
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "types": ["chrome", "node"]
+  },
+  "include": ["src/shared/**/*.ts", "src/background/approval.ts", "src/background/dnr.ts", "test/**/*.ts"],
+  "references": [{ "path": "../rules" }]
+}

@@ -1,0 +1,354 @@
+import type { ApprovalRequest, ExtensionSettings, WebAuthnCredentialRecord } from '../shared/types.js';
+import { base64UrlToBytes, bytesToBase64Url } from '../shared/webauthn.js';
+
+const params = new URLSearchParams(location.search);
+const reqParam = params.get('req') || undefined;
+const blockedUrlParam = params.get('blockedUrl') || undefined;
+const isPreviewDemo = params.get('preview') === '1';
+
+let currentRequest: ApprovalRequest | null = null;
+let currentCredential: WebAuthnCredentialRecord | null = null;
+let currentSettings: ExtensionSettings | null = null;
+let countdownTimer: ReturnType<typeof setInterval> | null = null;
+
+// Hold a persistent port to Service Worker so MV3 SW stays alive during Telegram polling.
+const keepalivePort = isPreviewDemo
+  ? null
+  : chrome.runtime.connect({ name: 'approval-keepalive' });
+
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing element #${id}`);
+  return el;
+}
+
+function setBanner(kind: 'pending' | 'approved' | 'denied' | 'expired', text: string): void {
+  const badge = $('status-badge');
+  badge.className = `status-pill status-${kind}`;
+  badge.textContent = text;
+}
+
+function setFeedback(text: string, tone: 'info' | 'success' | 'error' = 'info'): void {
+  const el = $('feedback-box');
+  el.textContent = text;
+  el.className = `feedback-box tone-${tone}`;
+  el.hidden = !text;
+}
+
+function renderRequest(req: ApprovalRequest): void {
+  currentRequest = req;
+  $('payload-host').textContent = req.host || '(unknown host)';
+  $('payload-category').textContent = req.category.toUpperCase();
+  $('payload-category').className = `category-pill cat-${req.category}`;
+  $('payload-action').textContent = req.actionText;
+  $('payload-url').textContent = req.sanitizedUrl;
+  $('payload-rule').textContent = req.ruleId;
+  $('payload-time').textContent = new Date(req.createdAt).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  $('payload-reqid').textContent = req.requestId.slice(0, 16);
+
+  const amountRow = $('amount-row');
+  if (req.amount) {
+    amountRow.hidden = false;
+    $('payload-amount').textContent = req.amount;
+  } else {
+    amountRow.hidden = true;
+  }
+
+  const approveBtn = $('btn-approve') as HTMLButtonElement;
+  const denyBtn = $('btn-deny') as HTMLButtonElement;
+  const proceedWrap = $('proceed-wrap');
+
+  if (req.status === 'pending') {
+    setBanner('pending', 'OUT-OF-BAND APPROVAL REQUIRED');
+    approveBtn.disabled = false;
+    denyBtn.disabled = false;
+    proceedWrap.hidden = true;
+    updateApproveButtonLabel();
+  } else if (req.status === 'approved') {
+    setBanner('approved', `APPROVED ONCE · ${req.decidedChannel?.toUpperCase() || 'VERIFIED'}`);
+    approveBtn.disabled = true;
+    denyBtn.disabled = true;
+    if (req.source === 'dnr' && req.sanitizedUrl.startsWith('http')) {
+      proceedWrap.hidden = false;
+      ($('btn-proceed') as HTMLAnchorElement).href = req.sanitizedUrl;
+    }
+    setFeedback(
+      `Verified via ${req.decidedChannel ?? 'out-of-band 2FA'}. Single-use 60s unlock active for ${req.host} — return to the guarded tab to complete this action once.`,
+      'success'
+    );
+  } else if (req.status === 'denied') {
+    setBanner('denied', 'DENIED BY OWNER · LOCKED');
+    approveBtn.disabled = true;
+    denyBtn.disabled = true;
+    proceedWrap.hidden = true;
+    setFeedback('Action denied. Hard-block remains active and the decision was recorded in the local audit log.', 'error');
+  } else {
+    setBanner('expired', 'EXPIRED · FAIL-CLOSED');
+    approveBtn.disabled = true;
+    denyBtn.disabled = true;
+    proceedWrap.hidden = true;
+    setFeedback('Approval window expired (fail-closed). Action remains blocked.', 'error');
+  }
+
+  updateCountdown();
+}
+
+function updateApproveButtonLabel(): void {
+  const btn = $('btn-approve') as HTMLButtonElement;
+  const enrollHint = $('enroll-hint');
+  if (!currentCredential) {
+    btn.textContent = 'Enroll Device Passkey (Touch ID / Windows Hello)';
+    enrollHint.hidden = false;
+  } else {
+    btn.textContent = 'Verify with Touch ID / Passkey (Approve Once · 60s)';
+    enrollHint.hidden = true;
+  }
+}
+
+function updateCountdown(): void {
+  const el = $('countdown-value');
+  if (!currentRequest || currentRequest.status !== 'pending') {
+    el.textContent = currentRequest?.status === 'approved' ? '60s UNLOCK' : 'LOCKED';
+    return;
+  }
+  const remainingSec = Math.max(0, Math.ceil((currentRequest.expiresAt - Date.now()) / 1000));
+  el.textContent = `${remainingSec}s`;
+  if (remainingSec === 0) {
+    currentRequest.status = 'expired';
+    renderRequest(currentRequest);
+  }
+}
+
+async function enrollPasskey(useExternalQr: boolean): Promise<WebAuthnCredentialRecord> {
+  const challenge = new Uint8Array(32);
+  crypto.getRandomValues(challenge);
+  const userId = new Uint8Array(16);
+  crypto.getRandomValues(userId);
+
+  const authenticatorSelection: AuthenticatorSelectionCriteria = useExternalQr
+    ? { userVerification: 'required', residentKey: 'preferred' }
+    : {
+        authenticatorAttachment: 'platform',
+        userVerification: 'required',
+        residentKey: 'preferred',
+      };
+
+  // Omit rp.id so Chrome cleanly scopes the RP ID to chrome-extension://<extId>
+  const cred = (await navigator.credentials.create({
+    publicKey: {
+      rp: { name: 'Agent2FA' },
+      user: {
+        id: userId,
+        name: 'owner@agent2fa.local',
+        displayName: 'Agent2FA Owner',
+      },
+      challenge,
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection,
+      timeout: 60_000,
+      attestation: 'none',
+    },
+  })) as PublicKeyCredential | null;
+
+  if (!cred) {
+    throw new Error('Passkey enrollment was cancelled');
+  }
+
+  const response = cred.response as AuthenticatorAttestationResponse;
+  const spki = response.getPublicKey();
+  if (!spki) {
+    throw new Error('Authenticator did not expose SPKI public key');
+  }
+
+  const record: WebAuthnCredentialRecord = {
+    credentialId: bytesToBase64Url(new Uint8Array(cred.rawId)),
+    publicKeySpki: bytesToBase64Url(new Uint8Array(spki)),
+    algorithm: response.getPublicKeyAlgorithm(),
+    authenticatorAttachment: useExternalQr ? 'any' : 'platform',
+    enrolledAt: Date.now(),
+    signCount: 0,
+    label: useExternalQr ? 'External / Phone Passkey' : 'Device Biometric Passkey',
+  };
+
+  await chrome.runtime.sendMessage({
+    type: 'SAVE_WEBAUTHN_CREDENTIAL',
+    credential: record,
+  });
+
+  currentCredential = record;
+  updateApproveButtonLabel();
+  return record;
+}
+
+async function verifyAndApprove(): Promise<void> {
+  if (!currentRequest || currentRequest.status !== 'pending') return;
+  const useExternalQr = ($('toggle-external-qr') as HTMLInputElement).checked;
+
+  try {
+    if (!currentCredential) {
+      setFeedback('Starting WebAuthn passkey enrollment on this device…', 'info');
+      await enrollPasskey(useExternalQr);
+      setFeedback('Passkey enrolled! Click Verify again (or complete prompt) to approve this action.', 'success');
+      return;
+    }
+
+    setFeedback('Requesting cryptographic challenge from Agent2FA…', 'info');
+    const ticketRes = (await chrome.runtime.sendMessage({
+      type: 'ISSUE_WEBAUTHN_CHALLENGE',
+      requestId: currentRequest.requestId,
+      origin: location.origin,
+    })) as { ok: boolean; challenge?: string; error?: string };
+
+    if (!ticketRes.ok || !ticketRes.challenge) {
+      throw new Error(ticketRes.error || 'Failed to issue WebAuthn challenge');
+    }
+
+    const challengeBytes = base64UrlToBytes(ticketRes.challenge);
+    const credIdBytes = base64UrlToBytes(currentCredential.credentialId);
+
+    const assertion = (await navigator.credentials.get({
+      publicKey: {
+        challenge: new Uint8Array(challengeBytes),
+        allowCredentials: [
+          {
+            type: 'public-key',
+            id: new Uint8Array(credIdBytes),
+          },
+        ],
+        userVerification: 'required',
+        timeout: 60_000,
+      },
+    })) as PublicKeyCredential | null;
+
+    if (!assertion) {
+      throw new Error('Verification cancelled (fail-closed)');
+    }
+
+    const authResp = assertion.response as AuthenticatorAssertionResponse;
+    const verifyRes = (await chrome.runtime.sendMessage({
+      type: 'VERIFY_WEBAUTHN_AND_APPROVE',
+      requestId: currentRequest.requestId,
+      assertion: {
+        credentialId: bytesToBase64Url(new Uint8Array(assertion.rawId)),
+        clientDataJSON: bytesToBase64Url(new Uint8Array(authResp.clientDataJSON)),
+        authenticatorData: bytesToBase64Url(new Uint8Array(authResp.authenticatorData)),
+        signature: bytesToBase64Url(new Uint8Array(authResp.signature)),
+      },
+    })) as { ok: boolean; request?: ApprovalRequest; error?: string };
+
+    if (!verifyRes.ok || !verifyRes.request) {
+      throw new Error(verifyRes.error || 'Signature verification rejected');
+    }
+
+    renderRequest(verifyRes.request);
+  } catch (err) {
+    setFeedback(err instanceof Error ? err.message : 'Verification failed (fail-closed)', 'error');
+  }
+}
+
+async function denyCurrentRequest(): Promise<void> {
+  if (!currentRequest || currentRequest.status !== 'pending') return;
+  const res = (await chrome.runtime.sendMessage({
+    type: 'DENY_REQUEST',
+    requestId: currentRequest.requestId,
+  })) as { ok: boolean; request?: ApprovalRequest; error?: string };
+  if (res.ok && res.request) {
+    renderRequest(res.request);
+  } else {
+    setFeedback(res.error || 'Failed to deny request', 'error');
+  }
+}
+
+async function init(): Promise<void> {
+  if (isPreviewDemo) {
+    // Deterministic preview fixture used for high-res UI screenshot capture
+    currentCredential = {
+      credentialId: 'demo',
+      publicKeySpki: 'demo',
+      algorithm: -7,
+      authenticatorAttachment: 'platform',
+      enrolledAt: Date.now() - 86_400_000,
+      signCount: 4,
+      label: 'Mac Touch ID Passkey',
+    };
+    const tgBanner = $('telegram-status');
+    tgBanner.hidden = false;
+    tgBanner.textContent = 'Sent to Telegram · Waiting for phone tap…';
+    renderRequest({
+      requestId: '9f4a7c2e18b50d63a1f09e8c7b4d2a11',
+      tabId: 12,
+      host: 'checkout.stripe.com',
+      pathname: '/c/pay/cs_live_a1b2c3',
+      sanitizedUrl: 'https://checkout.stripe.com/c/pay/cs_live_a1b2c3',
+      category: 'payment_action',
+      ruleId: 'pay.action.en_keyword',
+      actionText: 'Pay $1,999.00',
+      amount: '$1,999.00',
+      reason: 'Blocked payment/order/subscription action',
+      source: 'dom',
+      actionHash: 'e3b0c44298fc1c149afbf4c8996fb924',
+      createdAt: Date.now() - 4000,
+      expiresAt: Date.now() + 116_000,
+      status: 'pending',
+    });
+    return;
+  }
+
+  const stateRes = (await chrome.runtime.sendMessage({ type: 'GET_STATE' })) as {
+    settings: ExtensionSettings;
+    webauthn: WebAuthnCredentialRecord | null;
+  };
+  currentSettings = stateRes.settings;
+  currentCredential = stateRes.webauthn;
+
+  const tgBanner = $('telegram-status');
+  if (currentSettings.telegram.enabled && currentSettings.telegram.botToken && currentSettings.telegram.chatId) {
+    tgBanner.hidden = false;
+    tgBanner.textContent = 'Sent to Telegram · Waiting for phone tap…';
+  } else {
+    tgBanner.hidden = true;
+  }
+
+  const reqRes = (await chrome.runtime.sendMessage({
+    type: 'GET_REQUEST',
+    requestId: reqParam,
+    blockedUrl: blockedUrlParam,
+  })) as { request: ApprovalRequest | null };
+
+  if (!reqRes.request) {
+    setBanner('expired', 'NO ACTIVE APPROVAL REQUEST');
+    setFeedback('No pending out-of-band approval request was found. You may close this tab.', 'info');
+    ($('btn-approve') as HTMLButtonElement).disabled = true;
+    ($('btn-deny') as HTMLButtonElement).disabled = true;
+    return;
+  }
+
+  renderRequest(reqRes.request);
+
+  if (keepalivePort) {
+    keepalivePort.postMessage({ type: 'WATCH_REQUEST', requestId: reqRes.request.requestId });
+    keepalivePort.onMessage.addListener((msg: { type?: string; request?: ApprovalRequest }) => {
+      if (msg?.type === 'REQUEST_UPDATED' && msg.request && msg.request.requestId === currentRequest?.requestId) {
+        renderRequest(msg.request);
+      }
+    });
+  }
+
+  countdownTimer = setInterval(updateCountdown, 500);
+  window.addEventListener('beforeunload', () => {
+    if (countdownTimer) clearInterval(countdownTimer);
+  });
+}
+
+$('btn-approve').addEventListener('click', () => {
+  void verifyAndApprove();
+});
+$('btn-deny').addEventListener('click', () => {
+  void denyCurrentRequest();
+});
+
+void init();

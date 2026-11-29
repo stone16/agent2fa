@@ -1,6 +1,8 @@
 # Dependencies & builds
 node_modules/
 dist/
+dist-types/
+dist-test/
 build/
 coverage/
 *.tsbuildinfo

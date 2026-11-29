@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent2FA — Out-of-Band Approval Required</title>
+    <link rel="stylesheet" href="styles/ui.css" />
+  </head>
+  <body class="approve-page">
+    <main class="approve-shell">
+      <header class="approve-header">
+        <div class="brand-lockup">
+          <img src="icons/icon-48.png" alt="Agent2FA Shield" />
+          <div>
+            <div class="brand-kicker">AGENT2FA · OUT-OF-BAND GATE</div>
+            <div class="brand-title">Human Verification Required</div>
+          </div>
+        </div>
+        <div class="countdown-box">
+          <span class="countdown-label">Window</span>
+          <span id="countdown-value" class="countdown-value">120s</span>
+        </div>
+      </header>
+
+      <section class="approve-body">
+        <div class="approve-status-row">
+          <span id="status-badge" class="status-pill status-pending">OUT-OF-BAND APPROVAL REQUIRED</span>
+          <span class="req-id-tag">REQ <span id="payload-reqid" class="mono">—</span></span>
+        </div>
+
+        <div class="payload-card">
+          <div class="payload-hero">
+            <div id="payload-host" class="payload-host">—</div>
+            <span id="payload-category" class="category-pill cat-payment_action">PAYMENT_ACTION</span>
+          </div>
+
+          <div id="amount-row" class="amount-highlight" hidden>
+            <span class="amount-label">Detected Amount</span>
+            <span id="payload-amount" class="amount-value">—</span>
+          </div>
+
+          <dl class="payload-grid">
+            <dt>Target Action</dt>
+            <dd id="payload-action">—</dd>
+
+            <dt>Sanitized URL</dt>
+            <dd id="payload-url" class="mono">—</dd>
+
+            <dt>Matched Rule</dt>
+            <dd id="payload-rule" class="mono">—</dd>
+
+            <dt>Timestamp</dt>
+            <dd id="payload-time" class="mono">—</dd>
+          </dl>
+        </div>
+
+        <div id="telegram-status" class="telegram-banner" hidden>
+          Sent to Telegram · Waiting for phone tap…
+        </div>
+
+        <div id="feedback-box" class="feedback-box tone-info" hidden></div>
+
+        <div class="approve-actions">
+          <button id="btn-approve" type="button" class="btn btn-primary btn-lg btn-full">
+            Verify with Touch ID / Passkey (Approve Once · 60s)
+          </button>
+
+          <div id="proceed-wrap" hidden>
+            <a id="btn-proceed" href="#" class="btn btn-secondary btn-lg btn-full">
+              Continue to Approved Destination (Single-Use · 60s)
+            </a>
+          </div>
+
+          <button id="btn-deny" type="button" class="btn btn-danger btn-lg btn-full">
+            Deny &amp; Keep Blocked
+          </button>
+
+          <div class="qr-toggle-row">
+            <label>
+              <input id="toggle-external-qr" type="checkbox" />
+              Use Phone / External Passkey (QR) instead of local Touch ID
+            </label>
+            <span id="enroll-hint" hidden>First-time setup</span>
+          </div>
+        </div>
+
+        <p class="micro-note">
+          Approval is cryptographically bound to this exact host &amp; action for 60 seconds (single-use).
+          Web page scripts cannot access or click this extension page.
+        </p>
+      </section>
+    </main>
+    <script type="module" src="approve.js"></script>
+  </body>
+</html>

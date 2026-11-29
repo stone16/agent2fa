@@ -1,0 +1,102 @@
+{
+  "manifest_version": 3,
+  "name": "Agent2FA",
+  "version": "0.1.0",
+  "description": "Out-of-band 2FA (Touch ID & Telegram) before your AI browser agent clicks Pay, Delete, or Send.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Agent2FA — Out-of-Band Agent Guard",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "declarativeNetRequest",
+    "storage",
+    "tabs",
+    "alarms",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.stripe.com/*",
+    "https://*.link.com/*",
+    "https://*.paypal.com/*",
+    "https://*.alipay.com/*",
+    "https://pay.weixin.qq.com/*",
+    "https://shop.app/*",
+    "https://www.amazon.com/*",
+    "https://*.paddle.com/*",
+    "https://checkoutshopper-live.adyen.com/*",
+    "https://checkoutshopper-test.adyen.com/*",
+    "https://*.lemonsqueezy.com/*",
+    "https://github.com/*",
+    "https://dash.cloudflare.com/*",
+    "https://*.console.aws.amazon.com/*",
+    "https://console.cloud.google.com/*",
+    "https://portal.azure.com/*",
+    "https://vercel.com/*",
+    "https://*.aliyun.com/*",
+    "https://*.cloud.tencent.com/*",
+    "https://*.namecheap.com/*",
+    "https://*.godaddy.com/*",
+    "https://*.porkbun.com/*",
+    "https://*.spaceship.com/*"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.stripe.com/*",
+        "https://*.link.com/*",
+        "https://*.paypal.com/*",
+        "https://*.alipay.com/*",
+        "https://pay.weixin.qq.com/*",
+        "https://shop.app/*",
+        "https://www.amazon.com/*",
+        "https://*.paddle.com/*",
+        "https://checkoutshopper-live.adyen.com/*",
+        "https://checkoutshopper-test.adyen.com/*",
+        "https://*.lemonsqueezy.com/*",
+        "https://github.com/*",
+        "https://dash.cloudflare.com/*",
+        "https://*.console.aws.amazon.com/*",
+        "https://console.cloud.google.com/*",
+        "https://portal.azure.com/*",
+        "https://vercel.com/*",
+        "https://*.aliyun.com/*",
+        "https://*.cloud.tencent.com/*",
+        "https://*.namecheap.com/*",
+        "https://*.godaddy.com/*",
+        "https://*.porkbun.com/*",
+        "https://*.spaceship.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["approve.html"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}

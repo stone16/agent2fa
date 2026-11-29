@@ -1,0 +1,29 @@
+{
+  "name": "agent2fa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Out-of-band 2FA (Touch ID & Telegram) before your AI browser agent clicks Pay, Delete, or Send.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/rules",
+    "packages/extension",
+    "packages/mcp-cli"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@agent2fa/rules && npm run build --workspace=@agent2fa/extension && npm run build --workspace=@agent2fa/mcp-cli",
+    "typecheck": "tsc -b packages/rules packages/extension packages/mcp-cli",
+    "test": "npm run build && npm test --workspace=@agent2fa/rules && npm test --workspace=@agent2fa/extension",
+    "test:e2e": "npm run build && node tests/e2e/run-e2e.mjs",
+    "screenshots": "npm run build && node tests/e2e/render-screenshots.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.312",
+    "@types/node": "^22.13.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

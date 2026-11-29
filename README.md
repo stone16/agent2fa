@@ -49,11 +49,12 @@ npm run screenshots # Capture 2x Retina screenshots of approve.html, popup.html,
 ### Strongly Defended (95%+ of Real-World Risk)
 - **Indirect Prompt Injection**: hidden page/email/comment instructions tricking an AI browser agent into clicking Pay, Subscribe, Transfer, Delete Repository, or Save DNS.
 - **Agent Hallucinations & Misclicks**: accidental clicks on irreversible payment or infrastructure buttons.
-- **Silent Checkout Bypasses**: `fetch('/checkout', { method: 'POST' })`, `HTMLFormElement.prototype.submit()`, and payment iframes are hard-blocked at Chrome's `declarativeNetRequest` network layer.
-- **In-Page Fake Confirmations**: approvals occur strictly out-of-band on `chrome-extension://<id>/approve.html` (requiring WebAuthn UV + ECDSA P-256 signature) or on your phone via Telegram; single-use grants bind to exact `host + actionHash`, expire in 60 seconds, and reject replays.
+- **Silent Checkout Bypasses**: `fetch('/checkout', { method: 'POST' })`, `navigator.sendBeacon('/checkout')`, `HTMLFormElement.prototype.submit()`, open Shadow DOM buttons (`composedPath()`), and payment iframes are intercepted across DNR network and isolated-world DOM layers.
+- **In-Page Fake Confirmations**: approvals occur strictly out-of-band on top-level `chrome-extension://<id>/approve.html` (frame-busted against clickjacking, requiring WebAuthn UV + ECDSA P-256 signature) or on your phone via Telegram; single-use grants bind to exact `host + actionHash` (and per-tab/path DNR scoping), expire in 60 seconds, and reject replays.
 
 ### Out of Scope (Honest Boundaries)
 - **Actively Adversarial Local Malware**: a local process with unrestricted OS keyboard/mouse control or raw CDP access that intentionally disables/uninstalls Chrome extensions, attaches to the extension Service Worker to clear DNR rules, or launches a separate `--disable-extensions` browser cannot be stopped by a consumer browser extension alone.
+- **Closed Shadow DOM Custom Elements**: open Shadow DOM buttons are intercepted via `event.composedPath()`; closed shadow roots hide internal nodes from `composedPath()` per the DOM specification (network-layer DNR rules still hard-block guarded checkout/payment endpoints).
 - **Defense-in-Depth Recommendation**: run browser agents in a dedicated non-billing Chrome profile with credit card autofill disabled, 1-click checkout disabled, and low-limit virtual cards.
 
 ---

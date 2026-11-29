@@ -35,7 +35,10 @@ export interface ApprovalRequest {
 export interface SingleUseGrant {
   grantId: string;
   requestId: string;
+  tabId: number | null;
   host: string;
+  pathname: string;
+  source: 'dom' | 'dnr' | 'form' | 'webmcp';
   actionHash: string;
   createdAt: number;
   expiresAt: number;
@@ -121,10 +124,28 @@ export interface WebAuthnChallengeTicket {
   issuedAt: number;
 }
 
+export interface RedactedTelegramConfig {
+  enabled: boolean;
+  hasBotToken: boolean;
+  chatId: string;
+  apiBase: string;
+  lastUpdateId: number;
+}
+
+export interface RedactedExtensionSettings extends Omit<ExtensionSettings, 'telegram'> {
+  telegram: RedactedTelegramConfig;
+}
+
+export interface GuardConfigPayload {
+  agentMode: boolean;
+  policy: ExtensionSettings['policy'];
+}
+
 export type RuntimeMessage =
   | { type: 'GET_STATE' }
+  | { type: 'GET_GUARD_CONFIG' }
   | { type: 'SET_AGENT_MODE'; enabled: boolean }
-  | { type: 'UPDATE_SETTINGS'; settings: Partial<ExtensionSettings> }
+  | { type: 'UPDATE_SETTINGS'; settings: Partial<ExtensionSettings>; clearBotToken?: boolean }
   | { type: 'SAVE_WEBAUTHN_CREDENTIAL'; credential: WebAuthnCredentialRecord | null }
   | { type: 'CLEAR_AUDIT_LOG' }
   | { type: 'AUTOMATION_DETECTED'; host: string; webdriver: boolean; markers: string[] }
@@ -133,6 +154,8 @@ export type RuntimeMessage =
       payload: {
         host: string;
         pathname: string;
+        targetPathname?: string;
+        isFormOrLinkNavigation?: boolean;
         sanitizedUrl: string;
         category: RuleCategory;
         ruleId: string;
@@ -150,7 +173,7 @@ export type RuntimeMessage =
       keepDnrBriefMs?: number;
     }
   | { type: 'GET_REQUEST'; requestId?: string; blockedUrl?: string }
-  | { type: 'ISSUE_WEBAUTHN_CHALLENGE'; requestId: string; origin: string }
+  | { type: 'ISSUE_WEBAUTHN_CHALLENGE'; requestId: string }
   | {
       type: 'VERIFY_WEBAUTHN_AND_APPROVE';
       requestId: string;

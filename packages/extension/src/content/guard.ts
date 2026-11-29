@@ -15,6 +15,13 @@ import { createWebMcpHookAdapter } from './webmcp-hook.js';
 // Runs inside MV3 ISOLATED world at document_start, all_frames: true.
 // MAIN-world tampering of EventTarget.prototype.addEventListener / preventDefault /
 // stopImmediatePropagation cannot disable these listeners.
+//
+// Shadow DOM note (B3): We walk event.composedPath() to inspect real interactive elements inside
+// open Shadow DOM trees. Closed shadow roots do not expose internal nodes to composedPath() per
+// DOM spec; network-layer DNR rules still enforce hard-blocking for guarded endpoints.
+
+const ACTION_SELECTOR =
+  'button, a, input[type="submit"], input[type="button"], input[type="image"], [role="button"], [role="link"], summary';
 
 let agentMode = true;
 let engine = new GuardEngine(undefined, DEFAULT_RULES);
@@ -27,32 +34,31 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const webMcpHook = createWebMcpHookAdapter();
 void webMcpHook.version;
 
-function loadPolicyFromStorage(): void {
+function applyGuardConfig(config: { agentMode?: boolean; policy?: UserPolicyConfig } | undefined): void {
+  if (!config) return;
+  agentMode = config.agentMode ?? true;
+  engine = new GuardEngine(config.policy, DEFAULT_RULES);
+}
+
+// N1: Content scripts never access chrome.storage.local (restricted to TRUSTED_CONTEXTS);
+// they receive only the minimal { agentMode, policy } projection from the Service Worker.
+function loadGuardConfigFromSw(): void {
   try {
-    chrome.storage.local.get('agent2fa_state_v1', (res) => {
-      const saved = res?.agent2fa_state_v1 as
-        | { settings?: { agentMode?: boolean; policy?: UserPolicyConfig } }
-        | undefined;
-      if (saved?.settings) {
-        agentMode = saved.settings.agentMode ?? true;
-        engine = new GuardEngine(saved.settings.policy, DEFAULT_RULES);
-      }
+    chrome.runtime.sendMessage({ type: 'GET_GUARD_CONFIG' }, (res) => {
+      if (chrome.runtime.lastError) return;
+      applyGuardConfig(res as { agentMode?: boolean; policy?: UserPolicyConfig } | undefined);
     });
   } catch {
     // Fail-closed defaults remain active
   }
 }
 
-loadPolicyFromStorage();
+loadGuardConfigFromSw();
 
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'local' || !changes.agent2fa_state_v1) return;
-  const next = changes.agent2fa_state_v1.newValue as
-    | { settings?: { agentMode?: boolean; policy?: UserPolicyConfig } }
-    | undefined;
-  if (next?.settings) {
-    agentMode = next.settings.agentMode ?? true;
-    engine = new GuardEngine(next.settings.policy, DEFAULT_RULES);
+chrome.runtime.onMessage.addListener((msg: { type?: string; agentMode?: boolean; policy?: UserPolicyConfig }, sender) => {
+  if (sender.id !== chrome.runtime.id) return;
+  if (msg?.type === 'GUARD_CONFIG_UPDATED') {
+    applyGuardConfig(msg);
   }
 });
 
@@ -90,38 +96,75 @@ function detectAutomationSignals(): void {
 
 detectAutomationSignals();
 
+function findEnclosingForm(el: HTMLElement): HTMLFormElement | null {
+  let cur: Element | null = el;
+  while (cur) {
+    const form = cur.closest('form');
+    if (form instanceof HTMLFormElement) return form;
+    const root = cur.getRootNode();
+    if (root instanceof ShadowRoot && root.host instanceof Element) {
+      cur = root.host;
+    } else {
+      break;
+    }
+  }
+  return null;
+}
+
 function formHasPaymentFields(form: HTMLFormElement | null): boolean {
   if (!form) return false;
   const inputs = form.querySelectorAll('input, select');
   for (let i = 0; i < inputs.length; i++) {
     const el = inputs[i] as HTMLInputElement;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-    if (
-      ac.includes('cc-number') ||
-      ac.includes('cc-csc') ||
-      ac.includes('cc-exp')
-    ) {
+    if (ac.includes('cc-number') || ac.includes('cc-csc') || ac.includes('cc-exp')) {
       return true;
     }
     const blob = `${el.name || ''} ${el.id || ''} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''}`.toLowerCase();
-    if (/\b(card[_-]?number|cc[_-]?num|cvv2?|cvc2?|csc|credit[_-]?card)\b/.test(blob)) {
+    if (/\b(card[\s_-]?number|cc[\s_-]?num|cvv2?|cvc2?|csc|credit[\s_-]?card)\b/.test(blob)) {
       return true;
     }
   }
   return false;
 }
 
-function findActionElement(target: EventTarget | null): HTMLElement | null {
-  if (!(target instanceof Element)) return null;
-  const closest = target.closest(
-    'button, a, input[type="submit"], input[type="button"], input[type="image"], [role="button"], [role="link"], summary'
-  );
-  if (closest instanceof HTMLElement) return closest;
-  return target instanceof HTMLElement ? target : null;
+/**
+ * B3: Resolve the real interactive element through open Shadow DOM boundaries using event.composedPath().
+ */
+function findActionElementFromEvent(event: Event): HTMLElement | null {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+  let fallbackEl: HTMLElement | null = null;
+
+  for (const node of path) {
+    if (!(node instanceof Element)) continue;
+    if (node instanceof HTMLElement && !fallbackEl) {
+      fallbackEl = node;
+    }
+    if (node.matches(ACTION_SELECTOR)) {
+      return node instanceof HTMLElement ? node : null;
+    }
+  }
+
+  if (fallbackEl) {
+    const closest = fallbackEl.closest(ACTION_SELECTOR);
+    if (closest instanceof HTMLElement) return closest;
+    return fallbackEl;
+  }
+  return null;
+}
+
+function findInputElementFromEvent(event: Event): HTMLInputElement | HTMLTextAreaElement | null {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+  for (const node of path) {
+    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+      return node;
+    }
+  }
+  return null;
 }
 
 function describeElement(el: HTMLElement): ElementDescriptor {
-  const form = el.closest('form');
+  const form = findEnclosingForm(el);
   const tag = el.tagName.toLowerCase();
   const inputEl = el as HTMLInputElement;
   const anchorEl = el as HTMLAnchorElement;
@@ -129,7 +172,9 @@ function describeElement(el: HTMLElement): ElementDescriptor {
 
   let labelText = '';
   if (el.id) {
-    const labelEl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+    const root = el.getRootNode();
+    const queryRoot = root instanceof Document || root instanceof ShadowRoot ? root : document;
+    const labelEl = queryRoot.querySelector(`label[for="${CSS.escape(el.id)}"]`);
     if (labelEl) labelText = (labelEl.textContent || '').trim();
   }
 
@@ -152,8 +197,7 @@ function describeElement(el: HTMLElement): ElementDescriptor {
       buttonEl.getAttribute('formaction') ||
       form?.getAttribute('action') ||
       undefined,
-    iframeSrc:
-      tag === 'iframe' ? el.getAttribute('src') || undefined : undefined,
+    iframeSrc: tag === 'iframe' ? el.getAttribute('src') || undefined : undefined,
     formHasCardFields: formHasPaymentFields(form),
     clickable:
       tag === 'button' ||
@@ -165,7 +209,7 @@ function describeElement(el: HTMLElement): ElementDescriptor {
 }
 
 function extractContextAmount(el: HTMLElement): string | undefined {
-  const form = el.closest('form');
+  const form = findEnclosingForm(el);
   const parentText = el.parentElement?.innerText?.slice(0, 240);
   const formText = form?.innerText?.slice(0, 600);
   const bodySnippet = document.body?.innerText?.slice(0, 1200);
@@ -178,9 +222,19 @@ function extractContextAmount(el: HTMLElement): string | undefined {
   );
 }
 
+function resolveTargetPathname(rawTarget: string | undefined): string | undefined {
+  if (!rawTarget) return undefined;
+  try {
+    const resolved = new URL(rawTarget, location.href);
+    return normalizePathname(resolved.pathname);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Non-interactive read-only status toast inside page DOM.
- * NEVER renders an approve button inside the untrusted web page!
+ * NEVER renders an approve button or exposes internal requestIds inside the untrusted web page!
  */
 function showBlockedToast(message: string): void {
   if (!document.documentElement) return;
@@ -220,10 +274,12 @@ async function requestApprovalOrReplay(params: {
   decision: GuardDecision;
   actionText: string;
   amount?: string;
+  targetPathname?: string;
+  isFormOrLinkNavigation?: boolean;
   source: 'dom' | 'form';
   onApprovedReplay: () => void;
 }): Promise<void> {
-  const { decision, actionText, amount, source, onApprovedReplay } = params;
+  const { decision, actionText, amount, targetPathname, isFormOrLinkNavigation, source, onApprovedReplay } = params;
   const host = decision.host || extractHost(location.href);
   const pathname = decision.pathname || normalizePathname(location.pathname || '/');
   const sanitizedUrl = decision.sanitizedUrl || sanitizeUrl(location.href);
@@ -243,6 +299,8 @@ async function requestApprovalOrReplay(params: {
       payload: {
         host,
         pathname,
+        targetPathname,
+        isFormOrLinkNavigation,
         sanitizedUrl,
         category,
         ruleId: decision.ruleId,
@@ -252,7 +310,7 @@ async function requestApprovalOrReplay(params: {
         source,
         actionHash,
       },
-    })) as { decision?: string; requestId?: string; replayed?: boolean } | undefined;
+    })) as { decision?: string; replayed?: boolean } | undefined;
 
     if (response?.decision === 'approved_once' || response?.decision === 'allowed_agent_mode_off') {
       onApprovedReplay();
@@ -264,10 +322,10 @@ async function requestApprovalOrReplay(params: {
       : 'Awaiting out-of-band approval (Touch ID / Telegram).';
     showBlockedToast(`🛡️ Blocked by Agent2FA — ${suffix}`);
 
-    if (document.documentElement && response?.requestId) {
+    // N4: Never write requestId to page DOM dataset (only non-sensitive block counter if needed).
+    if (document.documentElement) {
       const prevCount = Number(document.documentElement.dataset.agent2faBlockedCount || '0');
       document.documentElement.dataset.agent2faBlockedCount = String(prevCount + 1);
-      document.documentElement.dataset.agent2faLastRequest = response.requestId;
     }
   } catch {
     showBlockedToast('🛡️ Blocked by Agent2FA — fail-closed (approval channel unavailable).');
@@ -276,10 +334,16 @@ async function requestApprovalOrReplay(params: {
 
 function handleClickCapture(event: MouseEvent): void {
   if (!agentMode) return;
-  const el = findActionElement(event.target);
+  const el = findActionElementFromEvent(event);
   if (!el) return;
 
-  if (authorizedReplayTarget && (authorizedReplayTarget === el || authorizedReplayTarget === event.target)) {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+  if (
+    authorizedReplayTarget &&
+    (authorizedReplayTarget === el ||
+      authorizedReplayTarget === event.target ||
+      path.includes(authorizedReplayTarget))
+  ) {
     authorizedReplayTarget = null;
     return;
   }
@@ -294,15 +358,19 @@ function handleClickCapture(event: MouseEvent): void {
 
   const actionText = descriptor.text || descriptor.ariaLabel || descriptor.value || descriptor.title || 'Blocked click';
   const amount = extractContextAmount(el);
+  const enclosingForm = findEnclosingForm(el);
+  const targetPathname = resolveTargetPathname(descriptor.formAction || descriptor.href);
+  const isFormOrLinkNavigation = Boolean(enclosingForm || descriptor.href);
 
   void requestApprovalOrReplay({
     decision,
     actionText,
     amount,
+    targetPathname,
+    isFormOrLinkNavigation,
     source: 'dom',
     onApprovedReplay: () => {
       authorizedReplayTarget = el;
-      const enclosingForm = el.closest('form');
       if (enclosingForm) {
         authorizedReplayForm = enclosingForm;
       }
@@ -343,11 +411,14 @@ function handleSubmitCapture(event: SubmitEvent): void {
   const actionText =
     descriptor.text || descriptor.value || descriptor.ariaLabel || `Submit form (${descriptor.formAction || location.pathname})`;
   const amount = extractContextAmount(submitter);
+  const targetPathname = resolveTargetPathname(descriptor.formAction);
 
   void requestApprovalOrReplay({
     decision,
     actionText,
     amount,
+    targetPathname,
+    isFormOrLinkNavigation: true,
     source: 'form',
     onApprovedReplay: () => {
       authorizedReplayTarget = form;
@@ -356,7 +427,7 @@ function handleSubmitCapture(event: SubmitEvent): void {
       } finally {
         setTimeout(() => {
           if (authorizedReplayTarget === form) authorizedReplayTarget = null;
-        }, 50);
+        }, 100);
       }
     },
   });
@@ -364,9 +435,9 @@ function handleSubmitCapture(event: SubmitEvent): void {
 
 function handleKeydownCapture(event: KeyboardEvent): void {
   if (!agentMode || event.key !== 'Enter') return;
-  const target = event.target instanceof HTMLElement ? event.target : null;
+  const target = findActionElementFromEvent(event);
   if (!target) return;
-  const form = target.closest('form');
+  const form = findEnclosingForm(target);
   if (!form) return;
 
   const descriptor = describeElement(target);
@@ -380,10 +451,13 @@ function handleKeydownCapture(event: KeyboardEvent): void {
 
   const actionText = descriptor.text || descriptor.ariaLabel || 'Enter submit in guarded form';
   const amount = extractContextAmount(form);
+  const targetPathname = resolveTargetPathname(descriptor.formAction);
   void requestApprovalOrReplay({
     decision,
     actionText,
     amount,
+    targetPathname,
+    isFormOrLinkNavigation: true,
     source: 'form',
     onApprovedReplay: () => {
       authorizedReplayTarget = form;
@@ -394,8 +468,8 @@ function handleKeydownCapture(event: KeyboardEvent): void {
 
 function handleSensitiveInput(event: Event): void {
   if (!agentMode) return;
-  const target = event.target;
-  if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+  const target = findInputElementFromEvent(event);
+  if (!target) return;
 
   const value =
     event instanceof ClipboardEvent

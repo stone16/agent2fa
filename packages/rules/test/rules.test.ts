@@ -115,10 +115,14 @@ describe('@agent2fa/rules — URL normalization & payment_url', () => {
     }
   });
 
-  it('strips query, fragment, and userinfo in sanitizeUrl', () => {
+  it('strips query, fragment, userinfo, and path-embedded Stripe tokens in sanitizeUrl (N7)', () => {
     assert.equal(
-      sanitizeUrl('https://user:pass@checkout.stripe.com/c/pay/cs_123?client_secret=sk_live_abcdefghijklmno#step2'),
-      'https://checkout.stripe.com/c/pay/cs_123'
+      sanitizeUrl('https://user:pass@checkout.stripe.com/c/pay/cs_live_a1b2c3d4e5f6?client_secret=sk_live_abcdefghijklmno#step2'),
+      'https://checkout.stripe.com/c/pay/[REDACTED_TOKEN]'
+    );
+    assert.equal(
+      sanitizeUrl('https://pay.stripe.com/intent/pi_3ABC123_secret_xyz987654321'),
+      'https://pay.stripe.com/intent/[REDACTED_TOKEN]'
     );
     const norm = normalizeHttpUrl('https://Example.COM.:443//a/b/../c/?secret=1#frag');
     assert.equal(norm.host, 'example.com');

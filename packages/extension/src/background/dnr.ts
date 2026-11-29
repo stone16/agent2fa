@@ -1,9 +1,17 @@
-import { DEFAULT_RULES, extractHost, type RulePackV1, type UserPolicyConfig } from '@agent2fa/rules';
+import {
+  DEFAULT_RULES,
+  extractHost,
+  normalizePathname,
+  type RulePackV1,
+  type UserPolicyConfig,
+} from '@agent2fa/rules';
 
+// Includes 'ping' so navigator.sendBeacon() and <a ping> cannot bypass network hard-block (B2).
 const ALL_GUARDED_TYPES: chrome.declarativeNetRequest.ResourceType[] = [
   'main_frame' as chrome.declarativeNetRequest.ResourceType,
   'sub_frame' as chrome.declarativeNetRequest.ResourceType,
   'xmlhttprequest' as chrome.declarativeNetRequest.ResourceType,
+  'ping' as chrome.declarativeNetRequest.ResourceType,
   'other' as chrome.declarativeNetRequest.ResourceType,
 ];
 
@@ -43,12 +51,22 @@ const EDITORIAL_PREFIX_GROUPS = [
   'insights|academy|glossary|kb',
 ];
 
+function escapeRe2Literal(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export interface ScopedDnrAllow {
+  host: string;
+  pathname?: string;
+  tabId?: number | null;
+  mainFrameOnly: boolean;
+}
+
 export interface CompileDnrOptions {
   agentMode: boolean;
   extensionId: string;
   policy?: UserPolicyConfig;
-  activeGrantHosts?: string[];
-  temporaryAllowedHosts?: string[];
+  scopedAllows?: ScopedDnrAllow[];
   rulePack?: RulePackV1;
 }
 
@@ -77,7 +95,7 @@ export function compileDnrSessionRules(
     new Set(rulePack.paymentUrl.exactGatewayHosts.map((g) => g.host.toLowerCase()))
   );
 
-  // 1. Generic checkout/payment/cashier paths (priority 10 block for all types, priority 15 redirect for main_frame).
+  // 1. Generic checkout/payment/cashier paths (priority 10 block for all types incl. ping, priority 15 redirect for main_frame).
   // Matches pathname ONLY (never crosses '?' or '#') and matches to '$' so regexSubstitution strips query/fragment.
   for (const seg of GENERIC_CHECKOUT_SEGMENTS) {
     const blockRegex = `^https?://[^/?#]+(?:/[^?#]*)?/${seg}(?:/|[?#]|$)`;
@@ -110,14 +128,14 @@ export function compileDnrSessionRules(
   }
 
   // 2. Editorial / docs / blog allowlist (priority 20 — overrides generic rules, never overrides exact gateways).
-  // Split into compact groups so every rule stays well inside Chrome's 2KB RE2 limit.
+  // Supports full locale prefixes like /en-us/docs/... aligned with default-rules.v1.json (N8).
   for (const group of EDITORIAL_PREFIX_GROUPS) {
     rules.push({
       id: nextId++,
       priority: 20,
       action: { type: 'allow' as chrome.declarativeNetRequest.RuleActionType },
       condition: {
-        regexFilter: `^https?://[^/?#]+/(?:[a-z]{2}/)?(?:${group})(?:/|[?#]|$)`,
+        regexFilter: `^https?://[^/?#]+/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?(?:${group})(?:/|[?#]|$)`,
         isUrlFilterCaseSensitive: false,
         excludedRequestDomains: exactGatewayDomains,
         resourceTypes: ALL_GUARDED_TYPES,
@@ -173,22 +191,39 @@ export function compileDnrSessionRules(
     });
   }
 
-  // 5. High-risk host-specific billing & registrar routes (compact per-domain RE2 rules).
+  // 5. High-risk host-specific billing & registrar routes aligned with default-rules.v1.json (N8).
   const compactHostRoutes: Array<{ domain: string; pathExpr: string }> = [
-    { domain: 'paypal.com', pathExpr: '/(?:checkoutnow|webapps/hermes|cgi-bin/webscr|checkoutweb|pay)' },
+    {
+      domain: 'paypal.com',
+      pathExpr: '/(?:checkoutnow|webapps/hermes|cgi-bin/webscr|checkoutweb)',
+    },
+    {
+      domain: 'paypal.com',
+      pathExpr: '/(?:ncp/payment|myaccount/transfer|pay)',
+    },
     { domain: 'shop.app', pathExpr: '/(?:checkout|pay)' },
+    { domain: 'lemonsqueezy.com', pathExpr: '(?:/[^?#]*)?/(?:checkout|buy)' },
+    { domain: 'squareup.com', pathExpr: '/checkout' },
     { domain: 'amazon.com', pathExpr: '/(?:gp/buy|checkout|hz/checkout)' },
+    { domain: 'console.aws.amazon.com', pathExpr: '/(?:billing|payments)' },
     { domain: 'console.cloud.google.com', pathExpr: '/billing' },
     { domain: 'portal.azure.com', pathExpr: '/billing' },
     { domain: 'dash.cloudflare.com', pathExpr: '(?:/[^?#]*)?/(?:billing|domains/register|domains/transfer|registrar)' },
     { domain: 'vercel.com', pathExpr: '(?:/[^?#]*)?/(?:settings/billing|billing)' },
-    { domain: 'github.com', pathExpr: '/(?:settings/billing|organizations/[^/]+/settings/billing)' },
+    {
+      domain: 'github.com',
+      pathExpr: '/(?:settings/billing|organizations/[^/]+/settings/billing)',
+    },
+    {
+      domain: 'github.com',
+      pathExpr: '/enterprises/[^/]+/billing',
+    },
     { domain: 'console.cloud.tencent.com', pathExpr: '/(?:expense|billing|order)' },
     { domain: 'usercenter2.aliyun.com', pathExpr: '/(?:order|billing|expense|pay)' },
     { domain: 'namecheap.com', pathExpr: '/(?:cart|checkout|domains/registration|domains/transfer|profile/billing)' },
     { domain: 'godaddy.com', pathExpr: '(?:/[a-z]{2}-[a-z]{2})?/(?:cart|checkout|renew|domains/transfer)' },
     { domain: 'porkbun.com', pathExpr: '/(?:checkout|cart|account/billing|transfer)' },
-    { domain: 'spaceship.com', pathExpr: '/(?:checkout|cart|billing|transfer)' },
+    { domain: 'spaceship.com', pathExpr: '/(?:checkout|cart|billing|transfer|application/billing)' },
   ];
 
   for (const hr of compactHostRoutes) {
@@ -223,23 +258,34 @@ export function compileDnrSessionRules(
     });
   }
 
-  // 6. Temporary 60s single-use grant host allowlist (priority 100 — immediately revoked on consume or expiry).
-  const grantHosts = Array.from(
-    new Set(
-      [...(opts.activeGrantHosts ?? []), ...(opts.temporaryAllowedHosts ?? [])]
-        .map((h) => extractHost(h) || h.toLowerCase())
-        .filter(Boolean)
-    )
-  );
-  if (grantHosts.length > 0) {
+  // 6. Strictly scoped temporary single-use allow rules (priority 100 — B1 fix).
+  // Bound to exact host, exact tabId (when available), anchored pathname (when available),
+  // and main_frame-only for DNR/form navigations (never opening whole-host XHR/ping windows).
+  for (const allow of opts.scopedAllows ?? []) {
+    const host = extractHost(allow.host) || allow.host.toLowerCase();
+    if (!host) continue;
+
+    const condition: chrome.declarativeNetRequest.RuleCondition = {
+      requestDomains: [host],
+      resourceTypes: allow.mainFrameOnly ? MAIN_FRAME_ONLY : ALL_GUARDED_TYPES,
+    };
+
+    if (typeof allow.tabId === 'number' && allow.tabId >= 0) {
+      condition.tabIds = [allow.tabId];
+    }
+
+    if (allow.pathname) {
+      const normPath = normalizePathname(allow.pathname);
+      const escaped = escapeRe2Literal(normPath);
+      condition.regexFilter = `^https?://[^/?#]+${escaped}/?(?:[?#].*)?$`;
+      condition.isUrlFilterCaseSensitive = false;
+    }
+
     rules.push({
       id: nextId++,
       priority: 100,
       action: { type: 'allow' as chrome.declarativeNetRequest.RuleActionType },
-      condition: {
-        requestDomains: grantHosts,
-        resourceTypes: ALL_GUARDED_TYPES,
-      },
+      condition,
     });
   }
 

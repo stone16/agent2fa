@@ -1,7 +1,7 @@
 import type {
   AuditEntry,
   AutomationSignal,
-  ExtensionSettings,
+  RedactedExtensionSettings,
   WebAuthnCredentialRecord,
 } from '../shared/types.js';
 
@@ -14,7 +14,7 @@ function $(id: string): HTMLElement {
 }
 
 interface StateSnapshot {
-  settings: ExtensionSettings;
+  settings: RedactedExtensionSettings;
   webauthn: WebAuthnCredentialRecord | null;
   auditLog: AuditEntry[];
   hasAllSites: boolean;
@@ -51,7 +51,7 @@ function render(state: StateSnapshot): void {
   $('stat-blocked').textContent = String(blockedToday);
   $('stat-passkey').textContent = state.webauthn ? 'Enrolled' : 'Not set';
   $('stat-telegram').textContent =
-    state.settings.telegram.enabled && state.settings.telegram.botToken ? 'Active' : 'Off';
+    state.settings.telegram.enabled && state.settings.telegram.hasBotToken ? 'Active' : 'Off';
 
   const allSitesBtn = $('btn-all-sites') as HTMLButtonElement;
   if (state.hasAllSites) {
@@ -121,7 +121,7 @@ async function refresh(): Promise<void> {
         },
         telegram: {
           enabled: true,
-          botToken: 'masked',
+          hasBotToken: true,
           chatId: '100001',
           apiBase: 'https://api.telegram.org',
           lastUpdateId: 0,

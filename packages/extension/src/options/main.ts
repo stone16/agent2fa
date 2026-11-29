@@ -1,6 +1,6 @@
 import type {
   AuditEntry,
-  ExtensionSettings,
+  RedactedExtensionSettings,
   WebAuthnCredentialRecord,
 } from '../shared/types.js';
 import { base64UrlToBytes, bytesToBase64Url } from '../shared/webauthn.js';
@@ -14,10 +14,23 @@ function $(id: string): HTMLElement {
 }
 
 interface OptionsState {
-  settings: ExtensionSettings;
+  settings: RedactedExtensionSettings;
   webauthn: WebAuthnCredentialRecord | null;
   auditLog: AuditEntry[];
   hasAllSites: boolean;
+}
+
+function formatIsoDate(ts: number): string {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+function formatIsoDateTime(ts: number): string {
+  const iso = new Date(ts).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 19)}`;
+}
+
+function formatDecisionLabel(decision: AuditEntry['decision']): string {
+  return decision === 'replayed-rejected' ? 'REPLAY DENIED' : decision.toUpperCase();
 }
 
 let currentState: OptionsState | null = null;
@@ -60,13 +73,7 @@ function renderAuditTable(entries: AuditEntry[]): void {
     const tr = document.createElement('tr');
     const timeTd = document.createElement('td');
     timeTd.className = 'mono';
-    timeTd.textContent = new Date(e.ts).toLocaleString([], {
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
+    timeTd.textContent = formatIsoDateTime(e.ts);
 
     const hostTd = document.createElement('td');
     hostTd.className = 'mono';
@@ -87,7 +94,7 @@ function renderAuditTable(entries: AuditEntry[]): void {
     const decTd = document.createElement('td');
     const pill = document.createElement('span');
     pill.className = `decision-pill dec-${e.decision}`;
-    pill.textContent = e.decision.toUpperCase();
+    pill.textContent = formatDecisionLabel(e.decision);
     decTd.appendChild(pill);
 
     tr.append(timeTd, hostTd, catTd, actionTd, chanTd, decTd);
@@ -102,9 +109,9 @@ function renderState(state: OptionsState): void {
   if (state.webauthn) {
     $('passkey-state').textContent = 'Enrolled';
     $('passkey-state').className = 'status-chip chip-ok';
-    $('passkey-meta').textContent = `${state.webauthn.label} · ES256 (P-256) · Enrolled ${new Date(
+    $('passkey-meta').textContent = `${state.webauthn.label} · ES256 (P-256) · Enrolled ${formatIsoDate(
       state.webauthn.enrolledAt
-    ).toLocaleDateString()} · Sign count: ${state.webauthn.signCount}`;
+    )} · Sign count: ${state.webauthn.signCount}`;
     ($('btn-test-passkey') as HTMLButtonElement).disabled = false;
     ($('btn-reset-passkey') as HTMLButtonElement).disabled = false;
   } else {
@@ -115,9 +122,13 @@ function renderState(state: OptionsState): void {
     ($('btn-reset-passkey') as HTMLButtonElement).disabled = true;
   }
 
-  // Telegram & Webhook
+  // Telegram & Webhook (N1: raw botToken is never sent back from SW)
   ($('tg-enabled') as HTMLInputElement).checked = state.settings.telegram.enabled;
-  ($('tg-token') as HTMLInputElement).value = state.settings.telegram.botToken;
+  const tgTokenInput = $('tg-token') as HTMLInputElement;
+  tgTokenInput.value = '';
+  tgTokenInput.placeholder = state.settings.telegram.hasBotToken
+    ? '•••••••••••• (saved locally — leave blank to keep)'
+    : '123456:ABC-DEF...';
   ($('tg-chat-id') as HTMLInputElement).value = state.settings.telegram.chatId;
   ($('tg-api-base') as HTMLInputElement).value = state.settings.telegram.apiBase;
 
@@ -166,7 +177,7 @@ async function loadState(): Promise<void> {
         },
         telegram: {
           enabled: true,
-          botToken: '123456789:EXAMPLE_DEMO_TOKEN_MASKED',
+          hasBotToken: true,
           chatId: '987654321',
           apiBase: 'https://api.telegram.org',
           lastUpdateId: 42,

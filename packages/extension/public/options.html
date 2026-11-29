@@ -42,10 +42,10 @@
           <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--ink-muted);">
             <strong style="color: var(--ink);">Cryptographic Guarantee:</strong>
             <ul style="margin: 6px 0 0 18px; padding: 0; line-height: 1.65;">
-              <li>Fresh 32-byte challenge bound to <span class="mono">SHA-256(nonce | reqId | host | actionHash)</span>.</li>
+              <li>Fresh 32-byte challenge bound to <span class="mono" style="white-space: nowrap;">SHA-256(nonce|reqId|host|hash)</span>.</li>
               <li>Verifies <span class="mono">UP</span> + <span class="mono">UV</span> authenticator flags and ECDSA P-256 signature.</li>
               <li>Single-use unlock expires in 60s and immediately re-locks DNR on consumption.</li>
-              <li>Origin isolated to <span class="mono">chrome-extension://</span> (inaccessible to web page JS).</li>
+              <li>Origin isolated to <span class="mono">chrome-extension://</span> (and frame-busted against clickjacking).</li>
             </ul>
           </div>
         </section>
@@ -92,6 +92,9 @@
           <div class="field">
             <label for="wh-url">Webhook URL</label>
             <input id="wh-url" type="url" placeholder="https://ntfy.sh/your-private-topic" />
+            <div style="font-size: 11.5px; color: var(--amber); margin-top: 4px;">
+              ntfy.sh topics are public by default — use a long random topic name or a private server.
+            </div>
           </div>
 
           <div class="btn-row">
@@ -115,12 +118,12 @@
           <span class="mono">/docs/</span>) and query parameters never trigger generic checkout rules.
         </p>
 
-        <div style="display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 14px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 16px; margin-bottom: 14px;">
           <label class="check-row"><input id="cat-payment-url" type="checkbox" /> Payment &amp; Billing URLs</label>
           <label class="check-row"><input id="cat-payment-form" type="checkbox" /> Payment Card Forms &amp; Luhn PAN</label>
           <label class="check-row"><input id="cat-payment-action" type="checkbox" /> Payment / Order Buttons</label>
           <label class="check-row"><input id="cat-destructive-action" type="checkbox" /> Destructive Repo / Cloud / DNS / Send</label>
-          <label class="check-row"><input id="auto-activate" type="checkbox" /> Auto-Arm when webdriver / agent detected</label>
+          <label class="check-row"><input id="auto-activate" type="checkbox" /> Auto-Arm when webdriver detected</label>
         </div>
 
         <div class="options-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 0;">

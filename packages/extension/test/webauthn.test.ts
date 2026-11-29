@@ -160,6 +160,37 @@ describe('WebAuthn ECDSA P-256 assertion verifier (fail-closed)', () => {
     if (!res.ok) assert.match(res.error, /signature/i);
   });
 
+  it('accepts alternate SHA-256(extId) rpIdHash bound to the exact extension origin and rejects a different extId (N3)', async () => {
+    const extId = 'abcdefghijklmnopabcdefghijklmnop';
+    const origin = `chrome-extension://${extId}`;
+    const validAlt = await createSignedFixture({ origin, rpId: extId, flags: 0x05 });
+    const okRes = await verifyWebAuthnAssertion({
+      clientDataJSON: validAlt.clientDataJSON,
+      authenticatorData: validAlt.authenticatorData,
+      signature: validAlt.derSig,
+      expectedChallenge: validAlt.expectedChallenge,
+      expectedOrigin: origin,
+      publicKeySpki: validAlt.spki,
+    });
+    assert.equal(okRes.ok, true);
+
+    const wrongExt = await createSignedFixture({
+      origin,
+      rpId: 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz',
+      flags: 0x05,
+    });
+    const badRes = await verifyWebAuthnAssertion({
+      clientDataJSON: wrongExt.clientDataJSON,
+      authenticatorData: wrongExt.authenticatorData,
+      signature: wrongExt.derSig,
+      expectedChallenge: wrongExt.expectedChallenge,
+      expectedOrigin: origin,
+      publicKeySpki: wrongExt.spki,
+    });
+    assert.equal(badRes.ok, false);
+    if (!badRes.ok) assert.match(badRes.error, /rpIdHash/i);
+  });
+
   it('rejects wrong origin and wrong rpIdHash', async () => {
     const f = await createSignedFixture({ rpId: 'evil.example' });
     const res = await verifyWebAuthnAssertion({

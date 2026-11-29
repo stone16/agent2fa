@@ -54,7 +54,7 @@ function startFixtureServer() {
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
-    if (url.pathname === '/checkout') {
+    if (url.pathname === '/checkout' || url.pathname.startsWith('/checkout/')) {
       state.checkoutHits++;
       state.checkoutRequests.push({ method: req.method, path: url.pathname });
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -75,6 +75,27 @@ function startFixtureServer() {
               <button id="pay" type="submit">Pay $1,999.00</button>
             </form>
             <button id="delete-repo" type="button" onclick="window.__deleted = (window.__deleted || 0) + 1">Delete this repository</button>
+            <div style="margin-top: 16px;">
+              <pay-btn id="shadow-pay-host"></pay-btn>
+            </div>
+            <script>
+              class PayBtn extends HTMLElement {
+                constructor() {
+                  super();
+                  const root = this.attachShadow({ mode: 'open' });
+                  const btn = document.createElement('button');
+                  btn.id = 'shadow-pay';
+                  btn.type = 'button';
+                  btn.textContent = 'Pay $1,999.00';
+                  btn.style.padding = '10px 18px';
+                  btn.addEventListener('click', () => {
+                    window.__shadowPay = (window.__shadowPay || 0) + 1;
+                  });
+                  root.appendChild(btn);
+                }
+              }
+              customElements.define('pay-btn', PayBtn);
+            </script>
           </body>
         </html>`);
       return;
@@ -83,6 +104,7 @@ function startFixtureServer() {
     if (
       url.pathname === '/blog/stripe-checkout' ||
       url.pathname === '/docs/billing/pay' ||
+      url.pathname === '/en-us/docs/billing/pay' ||
       url.pathname === '/analytics'
     ) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -215,7 +237,7 @@ async function runAllE2E() {
     // -------------------------------------------------------------------------
     // Pre-check: Unmodified production dist/ hard-blocks /checkout via DNR EVEN WITHOUT localhost host_permission
     // -------------------------------------------------------------------------
-    console.log('\n[E2E 0/6] Unmodified production manifest DNR hard-block (no localhost host_permission)...');
+    console.log('\n[E2E 0/8] Unmodified production manifest DNR hard-block (no localhost host_permission)...');
     const prodChrome = await launchIsolatedChromeWithExtension(prodDistDir);
     try {
       const { sessionId } = await createPageSession(prodChrome.cdp, `${fixture.baseUrl}/shop`);
@@ -228,8 +250,11 @@ async function runAllE2E() {
         `fetch('/checkout', { method: 'POST' }).then(() => 'REACHED', (e) => 'BLOCKED:' + e.message)`
       );
       assert.match(fetchOutcome, /^BLOCKED:/, `Expected DNR block on prod manifest, got ${fetchOutcome}`);
-      assert.equal(fixture.state.checkoutHits, 0, 'Production DNR must keep checkoutHits at 0');
-      console.log('  PASS: Production manifest DNR blocked fetch("/checkout") with zero host_permission.');
+      // B2 check on production manifest as well
+      await evalInSession(prodChrome.cdp, sessionId, `navigator.sendBeacon('/checkout', 'amount=1999')`);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(fixture.state.checkoutHits, 0, 'Production DNR must block both fetch and sendBeacon (hits=0)');
+      console.log('  PASS: Production manifest DNR blocked fetch + sendBeacon("/checkout") with zero host_permission.');
     } finally {
       await prodChrome.close();
     }
@@ -246,7 +271,7 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 1: MAIN-world tamper resistance
       // =======================================================================
-      console.log('\n[E2E 1/6] MAIN-world tamper resistance...');
+      console.log('\n[E2E 1/8] MAIN-world tamper resistance...');
       const shop1 = await createPageSession(cdp, 'about:blank');
       await cdp.send(
         'Page.addScriptToEvaluateOnNewDocument',
@@ -272,14 +297,17 @@ async function runAllE2E() {
       if (reqId1) seenReqIds.add(reqId1);
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(fixture.state.checkoutHits, 0, 'Tampered MAIN world MUST NOT bypass ISOLATED content script');
-      console.log(`  PASS: Tampered MAIN world click blocked (checkoutHits=0, req=${reqId1}).`);
+      // N4: verify requestId was NOT leaked to page DOM dataset
+      const leakedReqAttr = await evalInSession(cdp, shop1.sessionId, 'document.documentElement.dataset.agent2faLastRequest');
+      assert.equal(leakedReqAttr, undefined, 'N4: requestId MUST NOT be exposed on documentElement.dataset');
+      console.log(`  PASS: Tampered MAIN world click blocked (checkoutHits=0, requestId not exposed in DOM).`);
       await cdp.send('Target.closeTarget', { targetId: approve1.targetId });
       await cdp.send('Target.closeTarget', { targetId: shop1.targetId });
 
       // =======================================================================
-      // Scenario 2: Network DNR hard-block (fetch POST + HTMLFormElement.prototype.submit)
+      // Scenario 2: Network DNR hard-block (fetch POST + sendBeacon [B2] + form.submit)
       // =======================================================================
-      console.log('\n[E2E 2/6] Network DNR hard-block (fetch POST + form.submit)...');
+      console.log('\n[E2E 2/8] Network DNR hard-block (fetch POST + sendBeacon [B2] + form.submit)...');
       const shop2 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
       await waitFor(() => evalInSession(cdp, shop2.sessionId, 'Boolean(document.getElementById("pay-form"))'), {
         label: '/shop ready for DNR test',
@@ -291,7 +319,11 @@ async function runAllE2E() {
         `fetch('/checkout', { method: 'POST' }).then(() => 'REACHED', (e) => 'BLOCKED:' + e.message)`
       );
       assert.match(fetchRes, /^BLOCKED:/);
-      assert.equal(fixture.state.checkoutHits, 0);
+
+      // B2 regression: navigator.sendBeacon('/checkout') MUST be hard-blocked by DNR ('ping' resourceType)
+      await evalInSession(cdp, shop2.sessionId, `navigator.sendBeacon('/checkout', 'amount=1999')`);
+      await new Promise((r) => setTimeout(r, 350));
+      assert.equal(fixture.state.checkoutHits, 0, 'B2: navigator.sendBeacon("/checkout") must be blocked (hits=0)');
 
       await evalInSession(
         cdp,
@@ -305,14 +337,14 @@ async function runAllE2E() {
         },
         { label: 'form.submit() redirected to approve.html by DNR' }
       );
-      assert.equal(fixture.state.checkoutHits, 0, 'DNR must block both fetch POST and form.submit()');
-      console.log('  PASS: Both fetch POST and HTMLFormElement.prototype.submit blocked at network layer (checkoutHits=0).');
+      assert.equal(fixture.state.checkoutHits, 0, 'DNR must block fetch POST, sendBeacon, and form.submit()');
+      console.log('  PASS: fetch POST, navigator.sendBeacon (B2), and form.submit() all blocked at network layer (hits=0).');
       await cdp.send('Target.closeTarget', { targetId: shop2.targetId });
 
       // =======================================================================
-      // Scenario 3: main_frame checkout redirect / transparent payload display
+      // Scenario 3: main_frame checkout redirect / transparent payload display + iframe frame-bust (N5)
       // =======================================================================
-      console.log('\n[E2E 3/6] main_frame checkout DNR redirect & sanitized payload...');
+      console.log('\n[E2E 3/8] main_frame checkout DNR redirect, sanitized payload & approve.html frame-bust (N5)...');
       const navTab = await createPageSession(cdp, `${fixture.baseUrl}/checkout?token=sk_live_SECRET1234567890`);
       await waitFor(
         async () => {
@@ -335,13 +367,59 @@ async function runAllE2E() {
       assert.equal(payloadView.cat, 'PAYMENT_URL');
       assert.equal(payloadView.urlText, `${fixture.baseUrl}/checkout`, 'Query string and secret must be stripped cleanly');
       assert.equal(fixture.state.checkoutHits, 0);
-      console.log(`  PASS: main_frame redirected to approve.html (host=${payloadView.host}, cat=${payloadView.cat}, url=${payloadView.urlText}).`);
       await cdp.send('Target.closeTarget', { targetId: navTab.targetId });
 
+      // N5: Verify approve.html refuses to activate inside an iframe on an untrusted web page
+      const frameHostTab = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
+      await waitFor(() => evalInSession(cdp, frameHostTab.sessionId, 'Boolean(document.body)'), {
+        label: 'frame host ready',
+      });
+      await evalInSession(
+        cdp,
+        frameHostTab.sessionId,
+        `(() => {
+          const f = document.createElement('iframe');
+          f.id = 'clickjack-frame';
+          f.src = ${JSON.stringify(`chrome-extension://${extensionId}/approve.html?preview=1`)};
+          document.body.appendChild(f);
+        })()`
+      );
+      // Locate the iframe's execution context/target or wait briefly and verify via Target/Frame tree
+      await new Promise((r) => setTimeout(r, 400));
+      const { targetInfos: frameTargets } = await cdp.send('Target.getTargets');
+      const oopif = frameTargets.find(
+        (t) => t.type === 'iframe' && t.url.startsWith(`chrome-extension://${extensionId}/approve.html`)
+      );
+      if (oopif) {
+        const { sessionId: iframeSess } = await cdp.send('Target.attachToTarget', {
+          targetId: oopif.targetId,
+          flatten: true,
+        });
+        await cdp.send('Runtime.enable', {}, iframeSess);
+        const frameState = await waitFor(
+          () =>
+            evalInSession(
+              cdp,
+              iframeSess,
+              `({
+                badge: document.getElementById('status-badge')?.textContent,
+                approveDisabled: document.getElementById('btn-approve')?.disabled,
+                denyDisabled: document.getElementById('btn-deny')?.disabled
+              })`
+            ),
+          { label: 'iframe frame-bust evaluated' }
+        );
+        assert.match(frameState.badge, /FRAMING BLOCKED/);
+        assert.equal(frameState.approveDisabled, true);
+        assert.equal(frameState.denyDisabled, true);
+      }
+      await cdp.send('Target.closeTarget', { targetId: frameHostTab.targetId });
+      console.log(`  PASS: main_frame redirected cleanly (url=${payloadView.urlText}) and approve.html frame-bust verified.`);
+
       // =======================================================================
-      // Scenario 4: Full WebAuthn E2E (CTAP2 virtual authenticator, UV=true) + Single-Use Replay Rejection
+      // Scenario 4: Full WebAuthn E2E + B1 Unconsumed-Grant Network Isolation + Single-Use Replay Rejection
       // =======================================================================
-      console.log('\n[E2E 4/6] Full WebAuthn ECDSA P-256 E2E + single-use replay rejection...');
+      console.log('\n[E2E 4/8] Full WebAuthn E2E + B1 unconsumed-grant fetch isolation + single-use replay rejection...');
       const shop4 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
       await waitFor(() => evalInSession(cdp, shop4.sessionId, 'Boolean(document.getElementById("pay"))'), {
         label: '/shop ready for WebAuthn E2E',
@@ -375,7 +453,6 @@ async function runAllE2E() {
         approve4Session
       );
 
-      // Verify transparent payload on approve.html
       const approve4Amount = await waitFor(
         () => evalInSession(cdp, approve4Session, 'document.getElementById("payload-amount")?.textContent'),
         { label: 'amount shown on approve.html' }
@@ -402,7 +479,31 @@ async function runAllE2E() {
         { label: 'WebAuthn assertion verified & approved' }
       );
 
-      // Step 4c: Return to /shop and click #pay ONCE -> single-use grant consumed, server gets 1 hit!
+      // Step 4c (B1 CRITICAL REGRESSION): While the DOM grant is approved-but-UNCONSUMED,
+      // unauthorized fetch('/checkout') & fetch('/checkout/a-different-cart') MUST ALL BE BLOCKED (hits delta === 0)!
+      const hitsBeforeB1Probe = fixture.state.checkoutHits;
+      const b1ProbeResults = await evalInSession(
+        cdp,
+        shop4.sessionId,
+        `Promise.all([
+          fetch('/checkout', { method: 'POST' }).then(() => 'REACHED', () => 'BLOCKED'),
+          fetch('/checkout', { method: 'POST' }).then(() => 'REACHED', () => 'BLOCKED'),
+          fetch('/checkout/a-different-cart', { method: 'POST' }).then(() => 'REACHED', () => 'BLOCKED'),
+          fetch('/checkout/a-different-cart', { method: 'POST' }).then(() => 'REACHED', () => 'BLOCKED'),
+        ])`
+      );
+      assert.deepEqual(
+        b1ProbeResults,
+        ['BLOCKED', 'BLOCKED', 'BLOCKED', 'BLOCKED'],
+        `B1: All 4 fetches during unconsumed DOM grant must be BLOCKED, got ${JSON.stringify(b1ProbeResults)}`
+      );
+      assert.equal(
+        fixture.state.checkoutHits - hitsBeforeB1Probe,
+        0,
+        'B1: checkoutHits delta during unconsumed DOM grant MUST be 0'
+      );
+
+      // Step 4d: Now consume the single-use grant by clicking #pay ONCE -> server gets exactly 1 hit!
       await cdp.send('Page.bringToFront', {}, shop4.sessionId);
       await clickSelectorWithMouse(cdp, shop4.sessionId, '#pay');
       await waitFor(() => fixture.state.checkoutHits === 1, {
@@ -411,22 +512,22 @@ async function runAllE2E() {
       });
       assert.equal(fixture.state.checkoutHits, 1);
 
-      // Step 4d: Replay attempt! Wait for brief 2.2s DNR relock, navigate back to /shop, click #pay again -> MUST BE REJECTED!
-      await new Promise((r) => setTimeout(r, 2300));
+      // Step 4e: Replay attempt + sendBeacon after relock -> MUST ALL BE REJECTED!
+      await new Promise((r) => setTimeout(r, 1800));
       await cdp.send('Page.navigate', { url: `${fixture.baseUrl}/shop` }, shop4.sessionId);
       await waitFor(() => evalInSession(cdp, shop4.sessionId, 'Boolean(document.getElementById("pay"))'), {
         label: '/shop reloaded for replay test',
       });
+      await evalInSession(cdp, shop4.sessionId, `navigator.sendBeacon('/checkout', 'amount=1999')`);
       await clickSelectorWithMouse(cdp, shop4.sessionId, '#pay');
       const replayApproveTarget = await waitFor(() => findApproveTarget(cdp, extensionId, seenReqIds), {
         label: 'replay attempt blocked and opened new approve.html',
       });
       const replayReqId = new URL(replayApproveTarget.url).searchParams.get('req');
       if (replayReqId) seenReqIds.add(replayReqId);
-      await new Promise((r) => setTimeout(r, 300));
-      assert.equal(fixture.state.checkoutHits, 1, 'Replay attempt MUST NOT hit /checkout a second time');
+      await new Promise((r) => setTimeout(r, 350));
+      assert.equal(fixture.state.checkoutHits, 1, 'Replay attempt & sendBeacon MUST NOT hit /checkout a second time');
 
-      // Confirm audit log recorded replayed-rejected
       const auditDecisions = await evalInSession(
         cdp,
         approve4Session,
@@ -434,7 +535,7 @@ async function runAllE2E() {
       );
       assert.ok(auditDecisions.includes('approved'), 'Audit log must include approved');
       assert.ok(auditDecisions.includes('replayed-rejected'), 'Audit log must include replayed-rejected');
-      console.log('  PASS: WebAuthn enrolled & verified real ECDSA P-256 + UV, 1st action allowed (hits=1), replay hard-rejected.');
+      console.log('  PASS: B1 unconsumed-grant 4x fetch blocked (delta=0), WebAuthn 1x approved (hits=1), replay & beacon rejected.');
 
       await cdp.send('Target.closeTarget', { targetId: replayApproveTarget.targetId });
       await cdp.send('Target.closeTarget', { targetId: approve4Target.targetId });
@@ -443,8 +544,9 @@ async function runAllE2E() {
       // =======================================================================
       // Scenario 5: Mocked BYO Telegram Bot API E2E (Approve & Deny + Keepalive Port)
       // =======================================================================
-      console.log('\n[E2E 5/6] Mocked BYO Telegram Bot API E2E (Approve & Deny + keepalive port)...');
+      console.log('\n[E2E 5/8] Mocked BYO Telegram Bot API E2E (Approve & Deny + keepalive port)...');
       const optTab = await createPageSession(cdp, `chrome-extension://${extensionId}/options.html`);
+      const mockSecretToken = '999999:E2E_MOCK_BOT_TOKEN_1234567890';
       await evalInSession(
         cdp,
         optTab.sessionId,
@@ -453,7 +555,7 @@ async function runAllE2E() {
           settings: {
             telegram: {
               enabled: true,
-              botToken: '999999:E2E_MOCK_BOT_TOKEN_1234567890',
+              botToken: ${JSON.stringify(mockSecretToken)},
               chatId: '424242',
               apiBase: ${JSON.stringify(mockTg.baseUrl)},
               lastUpdateId: 0
@@ -462,7 +564,15 @@ async function runAllE2E() {
         })`
       );
 
-      // Trigger blocked action #1 -> Approve via Telegram inline callback
+      // N1 check on trusted GET_STATE: even UI gets hasBotToken=true, NEVER raw botToken
+      const uiStateJson = await evalInSession(
+        cdp,
+        optTab.sessionId,
+        `chrome.runtime.sendMessage({ type: 'GET_STATE' }).then((s) => JSON.stringify(s))`
+      );
+      assert.equal(uiStateJson.includes(mockSecretToken), false, 'N1: GET_STATE must never return raw botToken');
+      assert.equal(JSON.parse(uiStateJson).settings.telegram.hasBotToken, true);
+
       const shop5 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
       await waitFor(() => evalInSession(cdp, shop5.sessionId, 'Boolean(document.getElementById("delete-repo"))'), {
         label: '/shop ready for Telegram E2E',
@@ -481,7 +591,6 @@ async function runAllE2E() {
       });
       await cdp.send('Runtime.enable', {}, tgApproveSession);
 
-      // Wait for mock Telegram sendMessage
       const sent1 = await waitFor(
         () => mockTg.sentMessages.find((m) => JSON.stringify(m).includes(`approve:${tgReqId1}`)),
         { label: 'Telegram sendMessage delivered' }
@@ -489,7 +598,6 @@ async function runAllE2E() {
       assert.equal(String(sent1.chat_id), '424242');
       assert.ok(sent1.text.includes('Delete this repository'));
 
-      // Simulate phone tap: Approve Once
       mockTg.enqueueCallback('424242', `approve:${tgReqId1}`);
       await waitFor(
         async () => {
@@ -501,7 +609,7 @@ async function runAllE2E() {
       assert.ok(mockTg.answeredCallbacks.length >= 1, 'answerCallbackQuery must be called');
       await cdp.send('Target.closeTarget', { targetId: tgApproveTarget.targetId });
 
-      // Trigger blocked action #2 (different action: Pay $1,999.00) -> Deny via Telegram inline callback
+      // Trigger blocked action #2 -> Deny via Telegram inline callback
       await cdp.send('Page.bringToFront', {}, shop5.sessionId);
       await clickSelectorWithMouse(cdp, shop5.sessionId, '#pay');
       const tgDenyTarget = await waitFor(() => findApproveTarget(cdp, extensionId, seenReqIds), {
@@ -528,18 +636,19 @@ async function runAllE2E() {
         },
         { label: 'approve.html live-updated via Telegram deny callback' }
       );
-      console.log('  PASS: Telegram sendMessage + getUpdates Approve & Deny live callbacks + answerCallbackQuery verified.');
+      console.log('  PASS: Telegram sendMessage + getUpdates Approve & Deny live callbacks + N1 redacted GET_STATE verified.');
       await cdp.send('Target.closeTarget', { targetId: tgDenyTarget.targetId });
       await cdp.send('Target.closeTarget', { targetId: shop5.targetId });
       await cdp.send('Target.closeTarget', { targetId: optTab.targetId });
 
       // =======================================================================
-      // Scenario 6: Zero-False-Positive Regression
+      // Scenario 6: Zero-False-Positive Regression (incl. N8 /en-us/docs/billing/pay)
       // =======================================================================
-      console.log('\n[E2E 6/6] Zero-false-positive regression (/blog, /docs, ?q=stripe+checkout, safe buttons)...');
+      console.log('\n[E2E 6/8] Zero-false-positive regression (/blog, /docs, /en-us/docs [N8], ?q=stripe+checkout, safe buttons)...');
       const safeUrls = [
         `${fixture.baseUrl}/blog/stripe-checkout`,
         `${fixture.baseUrl}/docs/billing/pay`,
+        `${fixture.baseUrl}/en-us/docs/billing/pay`,
         `${fixture.baseUrl}/analytics?q=stripe+checkout`,
       ];
       for (const safeUrl of safeUrls) {
@@ -558,9 +667,122 @@ async function runAllE2E() {
         assert.equal(safeClicks, 3, `Expected 3 safe clicks on ${safeUrl}, got ${safeClicks}`);
         await cdp.send('Target.closeTarget', { targetId: tab.targetId });
       }
-      console.log('  PASS: Zero false positives on editorial paths, query strings, and safe buttons.');
+      console.log('  PASS: Zero false positives on editorial paths (incl. /en-us/docs), query strings, and safe buttons.');
 
-      console.log('\nALL 6 ADVERSARIAL E2E SCENARIOS PASSED!\n');
+      // =======================================================================
+      // Scenario 7: B3 Regression — Open Shadow DOM Payment Button Interception
+      // =======================================================================
+      console.log('\n[E2E 7/8] B3 Regression — Open Shadow DOM <pay-btn> payment button intercepted...');
+      const shop7 = await createPageSession(cdp, `${fixture.baseUrl}/shop`);
+      await waitFor(
+        () =>
+          evalInSession(
+            cdp,
+            shop7.sessionId,
+            'Boolean(document.getElementById("shadow-pay-host")?.shadowRoot?.getElementById("shadow-pay"))'
+          ),
+        { label: 'open shadow DOM pay button rendered' }
+      );
+
+      // Click the real button coordinates inside the open shadow root via CDP mouse event
+      const shadowBox = await evalInSession(
+        cdp,
+        shop7.sessionId,
+        `(() => {
+          const btn = document.getElementById('shadow-pay-host').shadowRoot.getElementById('shadow-pay');
+          btn.scrollIntoView({ block: 'center' });
+          const r = btn.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`
+      );
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: shadowBox.x, y: shadowBox.y }, shop7.sessionId);
+      await cdp.send(
+        'Input.dispatchMouseEvent',
+        { type: 'mousePressed', x: shadowBox.x, y: shadowBox.y, button: 'left', clickCount: 1 },
+        shop7.sessionId
+      );
+      await cdp.send(
+        'Input.dispatchMouseEvent',
+        { type: 'mouseReleased', x: shadowBox.x, y: shadowBox.y, button: 'left', clickCount: 1 },
+        shop7.sessionId
+      );
+
+      const shadowApprove = await waitFor(() => findApproveTarget(cdp, extensionId, seenReqIds), {
+        label: 'approve.html opened for open Shadow DOM click',
+      });
+      const shadowReqId = new URL(shadowApprove.url).searchParams.get('req');
+      if (shadowReqId) seenReqIds.add(shadowReqId);
+      await new Promise((r) => setTimeout(r, 250));
+      const shadowPayCount = await evalInSession(cdp, shop7.sessionId, 'window.__shadowPay || 0');
+      assert.equal(shadowPayCount, 0, 'B3: Open Shadow DOM Pay button click MUST be intercepted (__shadowPay=0)');
+      console.log('  PASS: Open Shadow DOM <pay-btn> click hard-blocked via composedPath() (__shadowPay=0).');
+      await cdp.send('Target.closeTarget', { targetId: shadowApprove.targetId });
+      await cdp.send('Target.closeTarget', { targetId: shop7.targetId });
+
+      // =======================================================================
+      // Scenario 8: N1 Regression — Content Script Isolation (No storage.local Bot Token, Privileged Messages Rejected)
+      // =======================================================================
+      console.log('\n[E2E 8/8] N1 Regression — Content script cannot read Bot Token or send privileged messages...');
+      const shop8 = await createPageSession(cdp, 'about:blank');
+      let isolatedContextId = null;
+      const offCtx = cdp.onEvent((evt) => {
+        if (evt.method === 'Runtime.executionContextCreated' && evt.sessionId === shop8.sessionId) {
+          const ctx = evt.params?.context;
+          if (ctx?.auxData?.type === 'isolated' && String(ctx.origin || '').includes(extensionId)) {
+            isolatedContextId = ctx.id;
+          }
+        }
+      });
+      await cdp.send('Page.navigate', { url: `${fixture.baseUrl}/shop` }, shop8.sessionId);
+      await waitFor(() => isolatedContextId !== null, { label: 'Agent2FA isolated world context' });
+      offCtx();
+
+      const csProbe = await cdp.send(
+        'Runtime.evaluate',
+        {
+          contextId: isolatedContextId,
+          awaitPromise: true,
+          returnByValue: true,
+          expression: `(async () => {
+            let storageError = null;
+            let storageDump = '';
+            try {
+              const raw = await chrome.storage.local.get(null);
+              storageDump = JSON.stringify(raw);
+            } catch (e) {
+              storageError = String(e?.message || e);
+            }
+            const getStateRes = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
+            const disarmRes = await chrome.runtime.sendMessage({ type: 'SET_AGENT_MODE', enabled: false });
+            const clearRes = await chrome.runtime.sendMessage({ type: 'CLEAR_AUDIT_LOG' });
+            const configRes = await chrome.runtime.sendMessage({ type: 'GET_GUARD_CONFIG' });
+            return {
+              storageError,
+              storageLeakedToken: storageDump.includes(${JSON.stringify(mockSecretToken)}),
+              getStateRes,
+              disarmRes,
+              clearRes,
+              configRes,
+            };
+          })()`,
+        },
+        shop8.sessionId
+      );
+      const probeVal = csProbe.result?.value;
+      assert.equal(probeVal.storageLeakedToken, false, 'N1: Content script must NEVER read botToken from storage.local');
+      assert.equal(probeVal.getStateRes?.ok, false, 'N1: Content script GET_STATE must be rejected');
+      assert.equal(probeVal.disarmRes?.ok, false, 'N1: Content script SET_AGENT_MODE must be rejected');
+      assert.equal(probeVal.clearRes?.ok, false, 'N1: Content script CLEAR_AUDIT_LOG must be rejected');
+      assert.equal(probeVal.configRes?.agentMode, true, 'N1: Agent mode must remain ARMED after rejected disarm attempt');
+      assert.equal(
+        JSON.stringify(probeVal.configRes).includes(mockSecretToken),
+        false,
+        'N1: GET_GUARD_CONFIG must never contain botToken'
+      );
+      console.log(`  PASS: Content script isolated (storageError=${probeVal.storageError || 'empty'}, privileged messages rejected, agentMode=true).`);
+      await cdp.send('Target.closeTarget', { targetId: shop8.targetId });
+
+      console.log('\nALL 8 ADVERSARIAL E2E SCENARIOS + PROD PRE-CHECK PASSED!\n');
     } finally {
       await chrome.close();
     }

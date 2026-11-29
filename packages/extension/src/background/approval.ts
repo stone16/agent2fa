@@ -290,7 +290,10 @@ export class ApprovalManager {
       const grant: SingleUseGrant = {
         grantId,
         requestId: req.requestId,
+        tabId: req.tabId,
         host: req.host,
+        pathname: req.pathname,
+        source: req.source,
         actionHash: req.actionHash,
         createdAt: now,
         expiresAt: now + SINGLE_USE_GRANT_TTL_MS,
@@ -452,13 +455,12 @@ export class ApprovalManager {
     });
   }
 
-  async consumeHostGrant(host: string): Promise<SingleUseGrant | null> {
+  async consumeGrantById(grantId: string): Promise<SingleUseGrant | null> {
     return this.enqueue(async () => {
       const state = await this.ensureLoaded();
       const now = this.nowFn();
-      const normHost = extractHost(host) || host.toLowerCase();
       for (const [k, grant] of Object.entries(state.grants)) {
-        if (grant.host === normHost && !grant.consumed && now <= grant.expiresAt) {
+        if (grant.grantId === grantId && !grant.consumed && now <= grant.expiresAt) {
           grant.consumed = true;
           grant.consumedAt = now;
           delete state.grants[k];
@@ -471,20 +473,24 @@ export class ApprovalManager {
     });
   }
 
-  async listActiveGrantHosts(): Promise<string[]> {
+  /**
+   * Returns ONLY active unconsumed grants whose source is 'dnr' (main_frame redirect).
+   * Unconsumed DOM/form grants MUST NEVER open DNR network rules before consumption (B1).
+   */
+  async listActiveDnrGrants(): Promise<SingleUseGrant[]> {
     return this.enqueue(async () => {
       const state = await this.ensureLoaded();
       if (this.sweepState(state)) {
         await this.persist();
       }
       const now = this.nowFn();
-      const hosts = new Set<string>();
+      const out: SingleUseGrant[] = [];
       for (const g of Object.values(state.grants)) {
-        if (!g.consumed && now <= g.expiresAt && g.host) {
-          hosts.add(g.host);
+        if (g.source === 'dnr' && !g.consumed && now <= g.expiresAt && g.host) {
+          out.push(structuredClone(g));
         }
       }
-      return [...hosts];
+      return out;
     });
   }
 

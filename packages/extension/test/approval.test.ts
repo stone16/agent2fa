@@ -122,28 +122,99 @@ describe('ApprovalManager — fail-closed state machine, 60s single-use grant & 
 
     const denied = await manager.denyRequest(req.requestId, 'manual-deny');
     assert.equal(denied.ok, true);
-    assert.equal((await manager.listActiveGrantHosts()).length, 0);
+    assert.equal((await manager.listActiveDnrGrants()).length, 0);
 
     const afterDeny = await manager.approveRequest(req.requestId, 'webauthn');
     assert.equal(afterDeny.ok, false);
   });
 
-  it('compiles deterministic DNR rules with editorial allowlist and temporary priority-100 host unlock', () => {
+  it('keeps unconsumed DOM grants out of DNR, consumes DNR grants by exact grantId, blocks ping, and supports locale prefixes (B1/B2/N8)', async () => {
+    const manager = new ApprovalManager(new MemoryStorageAdapter());
+
+    // 1. DOM grant must NOT appear in listActiveDnrGrants() (B1)
+    const domReq = await manager.createRequest({
+      tabId: 10,
+      host: 'localhost',
+      pathname: '/shop',
+      sanitizedUrl: 'http://localhost:8080/shop',
+      category: 'payment_action',
+      ruleId: 'pay.action.en_keyword',
+      actionText: 'Pay $1,999.00',
+      reason: 'Blocked',
+      source: 'dom',
+    });
+    const domApp = await manager.approveRequest(domReq.requestId, 'webauthn');
+    assert.equal(domApp.ok, true);
+    assert.equal((await manager.listActiveDnrGrants()).length, 0);
+
+    // 2. DNR grant appears in listActiveDnrGrants() and is consumed strictly by grantId
+    const dnrReq1 = await manager.createRequest({
+      tabId: 11,
+      host: 'checkout.stripe.com',
+      pathname: '/c/pay/cart-a',
+      sanitizedUrl: 'https://checkout.stripe.com/c/pay/cart-a',
+      category: 'payment_url',
+      ruleId: 'pay.gateway.stripe',
+      actionText: 'Navigate to checkout',
+      reason: 'Blocked',
+      source: 'dnr',
+    });
+    const dnrReq2 = await manager.createRequest({
+      tabId: 12,
+      host: 'checkout.stripe.com',
+      pathname: '/c/pay/cart-b',
+      sanitizedUrl: 'https://checkout.stripe.com/c/pay/cart-b',
+      category: 'payment_url',
+      ruleId: 'pay.gateway.stripe',
+      actionText: 'Navigate to checkout B',
+      reason: 'Blocked',
+      source: 'dnr',
+    });
+    const dnrApp1 = await manager.approveRequest(dnrReq1.requestId, 'webauthn');
+    const dnrApp2 = await manager.approveRequest(dnrReq2.requestId, 'webauthn');
+    assert.equal(dnrApp1.ok, true);
+    assert.equal(dnrApp2.ok, true);
+    if (!dnrApp1.ok || !dnrApp2.ok) return;
+
+    assert.equal((await manager.listActiveDnrGrants()).length, 2);
+    const consumed1 = await manager.consumeGrantById(dnrApp1.grant.grantId);
+    assert.equal(consumed1?.grantId, dnrApp1.grant.grantId);
+    const remaining = await manager.listActiveDnrGrants();
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0]?.grantId, dnrApp2.grant.grantId);
+
+    // 3. DNR compilation checks: paused=0, ping included (B2), scoped allow has tabIds + pathname + main_frame (B1), locale prefix (N8)
     const paused = compileDnrSessionRules({ agentMode: false, extensionId: 'testid' });
     assert.equal(paused.length, 0);
 
     const armed = compileDnrSessionRules({
       agentMode: true,
       extensionId: 'testid',
-      activeGrantHosts: ['checkout.stripe.com'],
+      scopedAllows: [
+        {
+          host: 'checkout.stripe.com',
+          pathname: '/c/pay/cart-b',
+          tabId: 12,
+          mainFrameOnly: true,
+        },
+      ],
     });
     assert.ok(armed.length > 10);
+
+    const genericBlock = armed.find((r) => r.priority === 10 && r.action.type === 'block');
+    assert.ok(genericBlock);
+    assert.ok(genericBlock.condition.resourceTypes?.includes('ping' as chrome.declarativeNetRequest.ResourceType));
+
     const unlockRule = armed.find((r) => r.priority === 100);
     assert.ok(unlockRule);
     assert.deepEqual(unlockRule.condition.requestDomains, ['checkout.stripe.com']);
+    assert.deepEqual(unlockRule.condition.tabIds, [12]);
+    assert.deepEqual(unlockRule.condition.resourceTypes, ['main_frame']);
+    assert.match(unlockRule.condition.regexFilter ?? '', /\/c\/pay\/cart-b/);
 
     const editorialAllow = armed.find((r) => r.priority === 20 && r.action.type === 'allow');
     assert.ok(editorialAllow);
     assert.ok(editorialAllow.condition.excludedRequestDomains?.includes('checkout.stripe.com'));
+    assert.match(editorialAllow.condition.regexFilter ?? '', /\[a-z\]\{2\}\(\?:-\[a-z\]\{2,4\}\)\?/);
   });
 });

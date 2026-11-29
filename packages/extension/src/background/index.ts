@@ -13,6 +13,8 @@ import {
 import type {
   ApprovalRequest,
   AutomationSignal,
+  ExtensionSettings,
+  RedactedExtensionSettings,
   RuntimeMessage,
   WebAuthnChallengeTicket,
 } from '../shared/types.js';
@@ -24,7 +26,7 @@ import {
   verifyWebAuthnAssertion,
 } from '../shared/webauthn.js';
 import { ApprovalManager, PENDING_REQUEST_TTL_MS } from './approval.js';
-import { syncDnrSessionRules } from './dnr.js';
+import { syncDnrSessionRules, type ScopedDnrAllow } from './dnr.js';
 import {
   answerTelegramCallback,
   dispatchWebhookAlert,
@@ -40,25 +42,126 @@ const ALL_SITES_SCRIPT_ID = 'agent2fa-all-sites';
 const storageAdapter = new ChromeLocalStorageAdapter();
 const approvalManager = new ApprovalManager(storageAdapter);
 
+interface BriefDnrUnlock {
+  id: string;
+  host: string;
+  pathname?: string;
+  tabId: number;
+  mainFrameOnly: boolean;
+  expiresAt: number;
+}
+
 // Ephemeral in-memory state (always fails closed if SW restarts)
 const challengeTickets = new Map<string, WebAuthnChallengeTicket>();
 const keepalivePorts = new Map<chrome.runtime.Port, string | null>();
 const automationSignals = new Map<number, AutomationSignal>();
-const briefDnrUnlockHosts = new Map<string, number>();
+const briefDnrUnlocks = new Map<string, BriefDnrUnlock>();
 
 let telegramPollRunning = false;
 let telegramPollAbort: AbortController | null = null;
 
+/**
+ * Restricts chrome.storage.local to TRUSTED_CONTEXTS (extension pages & Service Worker only)
+ * so content scripts cannot read Bot Tokens or internal approval state (N1).
+ */
+async function enforceTrustedStorageAccess(): Promise<void> {
+  try {
+    const storageLocal = chrome.storage.local as unknown as {
+      setAccessLevel?: (opts: { accessLevel: string }) => Promise<void>;
+    };
+    if (typeof storageLocal.setAccessLevel === 'function') {
+      await storageLocal.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    }
+  } catch {
+    // Ignore on browsers that do not support setAccessLevel on storage.local
+  }
+}
+
+/**
+ * Strictly verifies that a runtime message originated from one of this extension's own trusted
+ * extension pages (popup.html, options.html, approve.html), NEVER from a content script (N1).
+ */
+export function isTrustedExtensionSender(
+  sender: chrome.runtime.MessageSender,
+  extensionId: string = chrome.runtime.id
+): boolean {
+  if (sender.id !== extensionId) return false;
+  const expectedPrefix = `chrome-extension://${extensionId}/`;
+  const expectedOrigin = `chrome-extension://${extensionId}`;
+  if (typeof sender.url !== 'string' || !sender.url.startsWith(expectedPrefix)) {
+    return false;
+  }
+  if (sender.origin && sender.origin !== expectedOrigin) {
+    return false;
+  }
+  return true;
+}
+
+function redactSettingsForUi(settings: ExtensionSettings): RedactedExtensionSettings {
+  return {
+    agentMode: settings.agentMode,
+    autoActivateOnAutomation: settings.autoActivateOnAutomation,
+    policy: settings.policy,
+    webhook: settings.webhook,
+    telegram: {
+      enabled: settings.telegram.enabled,
+      hasBotToken: Boolean(settings.telegram.botToken),
+      chatId: settings.telegram.chatId,
+      apiBase: settings.telegram.apiBase,
+      lastUpdateId: settings.telegram.lastUpdateId,
+    },
+  };
+}
+
+async function broadcastGuardConfigToTabs(settings: ExtensionSettings): Promise<void> {
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (typeof tab.id !== 'number' || !tab.url || tab.url.startsWith('chrome-extension://')) {
+        continue;
+      }
+      chrome.tabs
+        .sendMessage(tab.id, {
+          type: 'GUARD_CONFIG_UPDATED',
+          agentMode: settings.agentMode,
+          policy: settings.policy,
+        })
+        .catch(() => {
+          // Tab may not have content script injected
+        });
+    }
+  } catch {
+    // Ignore tab query errors
+  }
+}
+
 async function syncAllProtectionLayers(): Promise<void> {
   const state = await approvalManager.getState();
-  const activeGrantHosts = await approvalManager.listActiveGrantHosts();
+  // B1: ONLY DNR-source grants (main_frame redirects) receive a scoped DNR allow rule prior to consumption.
+  // Unconsumed DOM/form grants NEVER open the DNR network layer!
+  const activeDnrGrants = await approvalManager.listActiveDnrGrants();
   const now = Date.now();
-  const briefHosts: string[] = [];
-  for (const [h, expiresAt] of briefDnrUnlockHosts.entries()) {
-    if (expiresAt > now) {
-      briefHosts.push(h);
+  const scopedAllows: ScopedDnrAllow[] = [];
+
+  for (const grant of activeDnrGrants) {
+    scopedAllows.push({
+      host: grant.host,
+      pathname: grant.pathname,
+      tabId: grant.tabId,
+      mainFrameOnly: true,
+    });
+  }
+
+  for (const [key, unlock] of briefDnrUnlocks.entries()) {
+    if (unlock.expiresAt > now) {
+      scopedAllows.push({
+        host: unlock.host,
+        pathname: unlock.pathname,
+        tabId: unlock.tabId,
+        mainFrameOnly: unlock.mainFrameOnly,
+      });
     } else {
-      briefDnrUnlockHosts.delete(h);
+      briefDnrUnlocks.delete(key);
     }
   }
 
@@ -66,12 +169,14 @@ async function syncAllProtectionLayers(): Promise<void> {
     agentMode: state.settings.agentMode,
     extensionId: chrome.runtime.id,
     policy: state.settings.policy,
-    activeGrantHosts,
-    temporaryAllowedHosts: briefHosts,
+    scopedAllows,
     rulePack: DEFAULT_RULES,
   });
 
-  await updateActionBadge(state.settings.agentMode, Object.values(state.pendingRequests).some((r) => r.status === 'pending'));
+  await updateActionBadge(
+    state.settings.agentMode,
+    Object.values(state.pendingRequests).some((r) => r.status === 'pending')
+  );
 }
 
 async function updateActionBadge(agentMode: boolean, hasPending: boolean): Promise<void> {
@@ -159,7 +264,6 @@ async function ensureTelegramPolling(): Promise<void> {
       const tg = curState.settings.telegram;
       if (!tg.enabled || !tg.botToken || !tg.chatId) break;
 
-      // Use short poll window (2s) so updates/abort stay crisp and responsive.
       const res = await pollTelegramCallbacks(tg, tg.lastUpdateId, 2, telegramPollAbort.signal);
       if (res.nextOffset > tg.lastUpdateId) {
         await approvalManager.updateState((s) => {
@@ -173,7 +277,7 @@ async function ensureTelegramPolling(): Promise<void> {
           if (approved.ok) {
             await answerTelegramCallback(tg, evt.callbackQueryId, '✅ Approved once (60s single-use)');
             await syncAllProtectionLayers();
-            await scheduleRelockAlarm(approved.grant.host, approved.grant.expiresAt);
+            await scheduleRelockAlarm(approved.grant.grantId, approved.grant.expiresAt);
             broadcastRequestUpdate(approved.request);
             if (curState.settings.webhook.enabled) {
               void dispatchWebhookAlert(curState.settings.webhook, approved.request, 'approved');
@@ -208,9 +312,9 @@ async function ensureTelegramPolling(): Promise<void> {
   }
 }
 
-async function scheduleRelockAlarm(host: string, whenMs: number): Promise<void> {
+async function scheduleRelockAlarm(grantId: string, whenMs: number): Promise<void> {
   try {
-    await chrome.alarms.create(`${RELOCK_ALARM_PREFIX}${host}`, {
+    await chrome.alarms.create(`${RELOCK_ALARM_PREFIX}${grantId}`, {
       when: Math.max(Date.now() + 1000, whenMs + 250),
     });
   } catch {
@@ -246,7 +350,6 @@ async function createOrReuseDnrRequest(blockedUrl: string, tabId: number | null)
     actionText,
   });
 
-  // Reuse recent pending DNR request for same host+pathname within 10s to avoid duplicate prompts on reload.
   const now = Date.now();
   const existing = Object.values(state.pendingRequests).find(
     (r) =>
@@ -254,6 +357,7 @@ async function createOrReuseDnrRequest(blockedUrl: string, tabId: number | null)
       r.source === 'dnr' &&
       r.host === host &&
       r.pathname === pathname &&
+      r.tabId === tabId &&
       now - r.createdAt < 10_000
   );
   if (existing) {
@@ -277,11 +381,30 @@ async function createOrReuseDnrRequest(blockedUrl: string, tabId: number | null)
   return req;
 }
 
+const CONTENT_SCRIPT_ALLOWED_MESSAGES = new Set<RuntimeMessage['type']>([
+  'GET_GUARD_CONFIG',
+  'AUTOMATION_DETECTED',
+  'CHECK_OR_REQUEST_APPROVAL',
+]);
+
 async function handleMessage(
   msg: RuntimeMessage,
   sender: chrome.runtime.MessageSender
 ): Promise<unknown> {
+  // N1: Enforce strict sender isolation. Content scripts may ONLY invoke non-privileged guard messages.
+  if (!CONTENT_SCRIPT_ALLOWED_MESSAGES.has(msg.type) && !isTrustedExtensionSender(sender)) {
+    return { ok: false, error: 'Unauthorized sender: privileged message rejected (fail-closed)' };
+  }
+
   switch (msg.type) {
+    case 'GET_GUARD_CONFIG': {
+      const state = await approvalManager.getState();
+      return {
+        agentMode: state.settings.agentMode,
+        policy: state.settings.policy,
+      };
+    }
+
     case 'GET_STATE': {
       const state = await approvalManager.getState();
       const hasAllSites = await chrome.permissions.contains({ origins: ['<all_urls>'] });
@@ -289,13 +412,14 @@ async function handleMessage(
         (s) => Date.now() - s.detectedAt < 10 * 60_000
       );
       return {
-        settings: state.settings,
+        settings: redactSettingsForUi(state.settings),
         webauthn: state.webauthn,
         pendingRequests: Object.values(state.pendingRequests).filter((r) => r.status === 'pending'),
         auditLog: state.auditLog,
         hasAllSites,
         automationSignals: activeSignals,
-        protectedHostsCount: DEFAULT_RULES.paymentUrl.exactGatewayHosts.length + DEFAULT_RULES.paymentUrl.hostRouteRules.length,
+        protectedHostsCount:
+          DEFAULT_RULES.paymentUrl.exactGatewayHosts.length + DEFAULT_RULES.paymentUrl.hostRouteRules.length,
       };
     }
 
@@ -304,15 +428,30 @@ async function handleMessage(
         s.settings.agentMode = Boolean(msg.enabled);
       });
       await syncAllProtectionLayers();
+      await broadcastGuardConfigToTabs(updated.settings);
       return { ok: true, agentMode: updated.settings.agentMode };
     }
 
     case 'UPDATE_SETTINGS': {
       const updated = await approvalManager.updateState((s) => {
-        s.settings = mergeSettings(s.settings, msg.settings);
+        const patch = { ...msg.settings };
+        if (patch.telegram) {
+          // Preserve existing botToken when UI submits blank input unless explicitly cleared
+          const incomingToken = patch.telegram.botToken;
+          patch.telegram = {
+            ...patch.telegram,
+            botToken: msg.clearBotToken
+              ? ''
+              : incomingToken && incomingToken.trim()
+                ? incomingToken.trim()
+                : s.settings.telegram.botToken,
+          };
+        }
+        s.settings = mergeSettings(s.settings, patch);
       });
       await syncAllProtectionLayers();
-      return { ok: true, settings: updated.settings };
+      await broadcastGuardConfigToTabs(updated.settings);
+      return { ok: true, settings: redactSettingsForUi(updated.settings) };
     }
 
     case 'SAVE_WEBAUTHN_CREDENTIAL': {
@@ -340,10 +479,11 @@ async function handleMessage(
       });
       const state = await approvalManager.getState();
       if (state.settings.autoActivateOnAutomation && !state.settings.agentMode) {
-        await approvalManager.updateState((s) => {
+        const updated = await approvalManager.updateState((s) => {
           s.settings.agentMode = true;
         });
         await syncAllProtectionLayers();
+        await broadcastGuardConfigToTabs(updated.settings);
       }
       return { ok: true, agentMode: true };
     }
@@ -355,6 +495,8 @@ async function handleMessage(
       }
 
       const { payload } = msg;
+      const tabId = sender.tab?.id ?? null;
+
       // 1. Check if there is an active unconsumed single-use grant for exact (host, actionHash)
       const consumed = await approvalManager.consumeGrant({
         host: payload.host,
@@ -366,15 +508,25 @@ async function handleMessage(
       });
 
       if (consumed.allowed && consumed.grant) {
-        // Grant is already atomically consumed & deleted so any second attempt fails closed.
-        // Keep a brief 2s DNR pass window so the single legitimate form POST/fetch triggered right now completes, then re-lock.
-        const host = consumed.grant.host;
-        briefDnrUnlockHosts.set(host, Date.now() + 2000);
-        await syncAllProtectionLayers();
-        setTimeout(() => {
-          briefDnrUnlockHosts.delete(host);
-          void syncAllProtectionLayers();
-        }, 2100);
+        // B1: Open network layer ONLY at consumption time, strictly bound to tabId + target pathname + main_frame
+        // (for form/link navigations) and revoked immediately on tab navigation commit or 1500ms timeout.
+        if (typeof tabId === 'number' && tabId >= 0) {
+          const unlockId = consumed.grant.grantId;
+          briefDnrUnlocks.set(unlockId, {
+            id: unlockId,
+            host: consumed.grant.host,
+            pathname: payload.targetPathname ? normalizePathname(payload.targetPathname) : undefined,
+            tabId,
+            mainFrameOnly: Boolean(payload.isFormOrLinkNavigation),
+            expiresAt: Date.now() + 1500,
+          });
+          await syncAllProtectionLayers();
+          setTimeout(() => {
+            if (briefDnrUnlocks.delete(unlockId)) {
+              void syncAllProtectionLayers();
+            }
+          }, 1600);
+        }
         return {
           decision: 'approved_once',
           grantId: consumed.grant.grantId,
@@ -383,7 +535,7 @@ async function handleMessage(
 
       // 2. Otherwise fail-closed: create pending approval request & open out-of-band approval page
       const req = await approvalManager.createRequest({
-        tabId: sender.tab?.id ?? null,
+        tabId,
         host: payload.host,
         pathname: payload.pathname,
         sanitizedUrl: payload.sanitizedUrl,
@@ -403,7 +555,6 @@ async function handleMessage(
       return {
         decision: 'blocked',
         replayed: consumed.reason === 'replayed',
-        requestId: req.requestId,
       };
     }
 
@@ -412,17 +563,7 @@ async function handleMessage(
         host: msg.host,
         actionHash: msg.actionHash,
       });
-      if (res.allowed && res.grant) {
-        const briefMs = Math.min(Math.max(msg.keepDnrBriefMs ?? 1500, 0), 5000);
-        if (briefMs > 0) {
-          briefDnrUnlockHosts.set(res.grant.host, Date.now() + briefMs);
-          setTimeout(() => {
-            briefDnrUnlockHosts.delete(res.grant!.host);
-            void syncAllProtectionLayers();
-          }, briefMs + 100);
-        }
-        await syncAllProtectionLayers();
-      }
+      await syncAllProtectionLayers();
       return res;
     }
 
@@ -454,7 +595,8 @@ async function handleMessage(
         actionHash: req.actionHash,
         timestamp: issuedAt,
       });
-      const expectedOrigin = msg.origin.replace(/\/+$/, '');
+      // N3: ALWAYS derive expectedOrigin server-side from chrome.runtime.id (never trust client-supplied origin).
+      const expectedOrigin = `chrome-extension://${chrome.runtime.id}`;
       const ticket: WebAuthnChallengeTicket = {
         requestId: req.requestId,
         challenge: bytesToBase64Url(challengeBytes),
@@ -509,7 +651,7 @@ async function handleMessage(
       }
 
       await syncAllProtectionLayers();
-      await scheduleRelockAlarm(approved.grant.host, approved.grant.expiresAt);
+      await scheduleRelockAlarm(approved.grant.grantId, approved.grant.expiresAt);
       broadcastRequestUpdate(approved.request);
 
       if (state.settings.webhook.enabled) {
@@ -544,8 +686,8 @@ async function handleMessage(
         requestId: 'test000000000000',
         tabId: null,
         host: 'checkout.stripe.com',
-        pathname: '/c/pay/test',
-        sanitizedUrl: 'https://checkout.stripe.com/c/pay/test',
+        pathname: '/c/pay/[REDACTED_TOKEN]',
+        sanitizedUrl: 'https://checkout.stripe.com/c/pay/[REDACTED_TOKEN]',
         category: 'payment_url',
         ruleId: 'test.webhook',
         actionText: 'Test Webhook Alert',
@@ -573,6 +715,10 @@ async function handleMessage(
 // Keepalive port from approve.html prevents MV3 30s SW idle suspension during Telegram polling.
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'approval-keepalive') return;
+  if (!port.sender || !isTrustedExtensionSender(port.sender)) {
+    port.disconnect();
+    return;
+  }
   keepalivePorts.set(port, null);
 
   port.onMessage.addListener((msg: { type?: string; requestId?: string }) => {
@@ -605,23 +751,43 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-// Consume host grant and immediately re-lock DNR once a DNR-approved navigation finishes loading.
-chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'complete' && tab.url && !tab.url.startsWith('chrome-extension://')) {
-    const host = extractHost(tab.url);
-    if (!host) return;
-    void approvalManager.getState().then(async (state) => {
-      const matchingDnrGrant = Object.values(state.grants).find((g) => {
-        if (g.host !== host || g.consumed) return false;
-        const req = state.pendingRequests[g.requestId];
-        return req?.source === 'dnr';
-      });
-      if (matchingDnrGrant) {
-        await approvalManager.consumeHostGrant(host);
-        await syncAllProtectionLayers();
-      }
-    });
+// B1: Consume the exact matching DNR-source grant (by grantId + tabId + host + pathname)
+// and immediately revoke brief per-tab unlocks once navigation completes on that exact tab.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !tab.url || tab.url.startsWith('chrome-extension://')) {
+    return;
   }
+  const host = extractHost(tab.url);
+  if (!host) return;
+  let pathname = '/';
+  try {
+    pathname = normalizePathname(new URL(tab.url).pathname);
+  } catch {
+    pathname = '/';
+  }
+
+  let briefChanged = false;
+  for (const [id, unlock] of briefDnrUnlocks.entries()) {
+    if (unlock.tabId === tabId && unlock.host === host) {
+      briefDnrUnlocks.delete(id);
+      briefChanged = true;
+    }
+  }
+
+  void approvalManager.listActiveDnrGrants().then(async (dnrGrants) => {
+    const matching = dnrGrants.find(
+      (g) =>
+        g.tabId === tabId &&
+        g.host === host &&
+        normalizePathname(g.pathname) === pathname
+    );
+    if (matching) {
+      await approvalManager.consumeGrantById(matching.grantId);
+      await syncAllProtectionLayers();
+    } else if (briefChanged) {
+      await syncAllProtectionLayers();
+    }
+  });
 });
 
 chrome.permissions.onAdded.addListener(() => {
@@ -632,6 +798,7 @@ chrome.permissions.onRemoved.addListener(() => {
 });
 
 async function bootstrap(): Promise<void> {
+  await enforceTrustedStorageAccess();
   try {
     await chrome.alarms.create(SWEEP_ALARM, { periodInMinutes: 1 });
   } catch {

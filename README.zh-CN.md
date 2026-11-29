@@ -15,7 +15,7 @@
   <img src="./docs/assets/demo.gif" alt="Agent2FA 15 秒实测演示：被网页提示词注入的 AI Agent 在网络层被硬拦截，人类在手机 Telegram / Touch ID 上一键否决" width="100%" />
 </p>
 
-美国多家头部银行（Citi、PNC、JPMorgan、Bank of America，2026 年 11 月）已经明确表态：**AI 代理在你已登录的浏览器里误操作或中了提示词注入，损失由用户自己承担。**
+美国多家头部银行已明确客户指引：**用户在已登录浏览器中使用 AI 代理引发的误付或未授权交易，损失由用户自行承担**（2026 年 11 月 TechRadar 与 Bloomberg 报道）。
 
 网页里的普通确认弹窗根本拦不住 AI——代理可以直接自己点「确认」，或者用 `fetch()` / `form.submit()` 绕过前端监听。**Agent2FA** 在 Chrome Manifest V3 网络层与隔离世界双层硬拦截高危动作，把最终放行权移到浏览器网页之外：交由你本机的 **Touch ID / Windows Hello / 手机扫码 Passkey**，或你自己的 **Telegram 机器人**亲手确认。
 
@@ -92,12 +92,13 @@ npm run build
 - **拥有本机完整控制权的主动对抗恶意程序**：如果本机存在恶意软件，已拥有系统级键鼠控制权或无限制原始 CDP 调试权，并**主动打开 `chrome://extensions` 关闭扩展、挂载扩展 Service Worker 清空规则、调用 `WebAuthn.addVirtualAuthenticator` 或另开 `--disable-extensions` 浏览器**，消费级浏览器扩展无法单独阻挡。*（防御此类本机对抗需依赖 Chrome 企业策略 `ExtensionInstallForcelist` + `RemoteDebuggingAllowed=false`。）*
 - **Closed Shadow DOM 内部元素**：依据 DOM 规范，关闭模式 Shadow Root 不向 `composedPath()` 暴露内部节点（但已知结账/账单路径依然会在网络层被 DNR 硬拦截）。
 - **未知域名上零特征的纯图形按钮**：未开启「所有网站」保护时，陌生站点上无文字 `<canvas>` 按钮且不走常见结账路径的操作。
+- **MCP 伴生工具的定位边界**：`request_approval` MCP 工具面向配合型 Agent 提供主动审批闸门（被提示词注入的 Agent 理论上可能跳过调用）；自动、不可绕过的硬拦截由 Chrome 扩展的 MV3 DNR 网络层与隔离世界强制执行。
 
 ---
 
-## 伴生 MCP CLI（`npx agent2fa mcp`）
+## 伴生 MCP CLI（`@agent2fa/mcp-cli`）
 
-面向 **Claude Code**、**OpenClaw**、**Cursor** 和 **Browser Use**，`@agent2fa/mcp-cli` 提供单文件、零运行时依赖的 Node ESM MCP 服务（`packages/mcp-cli/dist/index.js`），暴露标准 `request_approval` 工具：
+面向 **Claude Code**、**OpenClaw**、**Cursor** 和 **Browser Use**，`@agent2fa/mcp-cli` 提供单文件、零运行时依赖的 Node ESM MCP 服务（`packages/mcp-cli/dist/index.js`），为配合型 Agent 暴露标准 `request_approval` 主动审批闸门（硬拦截由 Chrome 扩展 DNR + 隔离世界自动强制执行）：
 
 ```json
 {
@@ -115,10 +116,10 @@ npm run build
 }
 ```
 
-*（发布 npm 后可直接改用 `"command": "npx", "args": ["-y", "agent2fa", "mcp"]`。）*
+> **安装说明**：`@agent2fa/mcp-cli` 尚未发布到 npm，请先从本仓库构建（`npm install && npm run build`）后直接通过 `node packages/mcp-cli/dist/index.js mcp` 启动，避免未发包期间误拉取无关同名包。
 
-- **默认免配置模式（本机 WebAuthn）**：临时绑定本机端口并严格通过 **`http://localhost:<port>`** 提供确认页（绝不使用浏览器 WebAuthn 会报错的 `127.0.0.1`），由 Node `node:crypto` 在服务端校验 ECDSA P-256 签名、`UP`/`UV` 及 `rpIdHash = SHA-256("localhost")`，通过后签发 60 秒单次 HMAC-SHA256 放行令牌（`a2fa1_...`）。
-- **手机 Telegram 模式**：配置 `AGENT2FA_TELEGRAM_BOT_TOKEN` 与 `AGENT2FA_TELEGRAM_CHAT_ID`（群聊可加配 `AGENT2FA_TELEGRAM_USER_ID` 仅允许本人点击）。
+- **默认免配置模式（本机 WebAuthn）**：临时绑定本机端口并严格通过 **`http://localhost:<port>`** 提供确认页（绝不使用浏览器 WebAuthn 会报错的 `127.0.0.1`），拒绝跨源与 `text/plain` CSRF 请求，由 Node `node:crypto` 在服务端校验 ECDSA P-256 签名、`UP`/`UV` 及 `rpIdHash = SHA-256("localhost")`，通过后签发 60 秒单次 HMAC-SHA256 放行令牌（`a2fa1_...`）。
+- **手机 Telegram 模式**：配置 `AGENT2FA_TELEGRAM_BOT_TOKEN` 与 `AGENT2FA_TELEGRAM_CHAT_ID`（群聊场景强烈建议加配 `AGENT2FA_TELEGRAM_USER_ID` 仅允许本人点击）。**如果同时在 Chrome 扩展与 MCP CLI 中启用 Telegram 审批，请分别使用独立的 Bot Token**，避免双方的 `getUpdates` 轮询互相消费回调。
 - **本地 `0600` 脱敏审计日志**：自动追加写入 `~/.agent2fa/audit.jsonl`（可用 `AGENT2FA_STATE_DIR` 覆盖目录）。
 - **命令行规则预检**：
   ```bash
@@ -217,7 +218,7 @@ npm run package:cws # 打包并校验确定性 Chrome Web Store 提交 zip 包
 
 ## 路线图
 
-- **v0.1.0（当前）**：MV3 双层拦截引擎（DNR + 隔离世界 DOM + 开放 Shadow DOM）、原生 WebAuthn 与自有 Telegram（含 `from.id` 白名单）、极简中英双语 UI、单文件 `npx agent2fa mcp` 伴生 CLI、Chrome Web Store 提审打包脚本。
+- **v0.1.0（当前）**：MV3 双层拦截引擎（DNR + 隔离世界 DOM + 开放 Shadow DOM）、原生 WebAuthn 与自有 Telegram（含 `from.id` 白名单）、极简中英双语 UI、单文件 `@agent2fa/mcp-cli` 伴生 CLI、Chrome Web Store 提审打包脚本。
 - **v0.2 — W3C WebMCP 拦截**：激活 [`packages/extension/src/content/webmcp-hook.ts`](./packages/extension/src/content/webmcp-hook.ts) 中预留的 `document.modelContext.registerTool()` 拦截接口，将浏览器原生 WebMCP 高危工具调用统一接入带外 2FA 审批。
 - **v0.3 — 可选系统级原生生物识别加固**：面向希望在不配 Telegram 的情况下完全跳出浏览器进程验证的进阶用户，提供可选签名 Native Messaging 伴生组件（macOS `LAContext` / Windows Hello 原生弹窗）。
 

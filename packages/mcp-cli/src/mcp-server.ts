@@ -1,5 +1,5 @@
 import type { Readable, Writable } from 'node:stream';
-import type { RuleCategory } from '@agent2fa/rules';
+import { redactSensitive, type RuleCategory } from '@agent2fa/rules';
 import {
   requestApproval,
   type RequestApprovalInput,
@@ -9,6 +9,7 @@ import {
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 export const CLI_VERSION = '0.1.0';
+export const MAX_INPUT_BUFFER_BYTES = 1024 * 1024; // 1 MiB hard cap (N2)
 
 export const REQUEST_APPROVAL_TOOL_SCHEMA = {
   name: 'request_approval',
@@ -159,6 +160,10 @@ export function createMcpMessageHandler(options: McpServerOptions = {}) {
         category,
       });
 
+      if (isNotification) {
+        return null;
+      }
+
       return {
         jsonrpc: '2.0',
         id: msg.id ?? null,
@@ -212,23 +217,39 @@ export function startMcpStdioServer(
   };
 
   const dispatchPayload = (rawJson: string) => {
-    chain = chain.then(async () => {
-      let parsed: JsonRpcRequest;
-      try {
-        parsed = JSON.parse(rawJson) as JsonRpcRequest;
-      } catch {
-        writeResponse({
-          jsonrpc: '2.0',
-          id: null,
-          error: { code: -32700, message: 'Parse error' },
-        });
-        return;
-      }
-      const response = await handleMessage(parsed);
-      if (response) {
-        writeResponse(response);
-      }
-    });
+    chain = chain
+      .then(async () => {
+        let parsed: JsonRpcRequest;
+        try {
+          parsed = JSON.parse(rawJson) as JsonRpcRequest;
+        } catch {
+          writeResponse({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32700, message: 'Parse error' },
+          });
+          return;
+        }
+        try {
+          const response = await handleMessage(parsed);
+          if (response) {
+            writeResponse(response);
+          }
+        } catch (err) {
+          // N1: Catch all handler errors fail-closed so the stdio server never crashes or stalls.
+          if (parsed.id !== undefined) {
+            const msg = redactSensitive(err instanceof Error ? err.message : 'Internal error', 200);
+            writeResponse({
+              jsonrpc: '2.0',
+              id: parsed.id ?? null,
+              error: { code: -32603, message: msg || 'Internal error' },
+            });
+          }
+        }
+      })
+      .catch(() => {
+        // Keep promise chain alive unconditionally
+      });
   };
 
   const processBuffer = () => {
@@ -246,6 +267,15 @@ export function startMcpStdioServer(
           continue;
         }
         const contentLen = Number(match[1]);
+        if (!Number.isSafeInteger(contentLen) || contentLen < 0 || contentLen > MAX_INPUT_BUFFER_BYTES) {
+          buffer = Buffer.alloc(0);
+          writeResponse({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32700, message: 'Parse error: Content-Length exceeds 1 MiB limit' },
+          });
+          return;
+        }
         const bodyStart = sepIdx + 4;
         if (buffer.length < bodyStart + contentLen) return;
         const bodyStr = buffer.subarray(bodyStart, bodyStart + contentLen).toString('utf8');
@@ -268,6 +298,15 @@ export function startMcpStdioServer(
 
   const onData = (chunk: Buffer | string) => {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
+    if (buffer.length + buf.length > MAX_INPUT_BUFFER_BYTES) {
+      buffer = Buffer.alloc(0);
+      writeResponse({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32700, message: 'Parse error: input exceeds 1 MiB limit' },
+      });
+      return;
+    }
     buffer = Buffer.concat([buffer, buf]);
     processBuffer();
   };

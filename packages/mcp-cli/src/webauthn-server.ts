@@ -382,7 +382,7 @@ function renderApprovalHtml(req: {
             const enrollRes = await fetch('/api/enroll', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ credentialId: b64u(cred.rawId), publicKeySpki: b64u(spki) })
+              body: JSON.stringify({ requestId: reqId, credentialId: b64u(cred.rawId), publicKeySpki: b64u(spki) })
             });
             if (!enrollRes.ok) throw new Error((await enrollRes.json()).error || 'Enroll failed');
             await loadInfo();
@@ -544,6 +544,27 @@ export async function startLocalWebAuthnApprovalServer(
       return;
     }
 
+    // B1: Reject any cross-origin request (including CORS-simple no-cors requests)
+    if (req.headers.origin !== undefined) {
+      const originNorm = String(req.headers.origin).trim().replace(/\/+$/, '');
+      if (originNorm !== expectedOrigin) {
+        res.writeHead(403, { ...securityHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Cross-origin request rejected (fail-closed)' }));
+        return;
+      }
+    }
+
+    // B1: Require application/json on every POST to force CORS preflight and block text/plain CSRF
+    if (req.method === 'POST') {
+      const rawContentType = String(req.headers['content-type'] || '').trim().toLowerCase();
+      const mediaType = rawContentType.split(';', 1)[0]?.trim() || '';
+      if (mediaType !== 'application/json') {
+        res.writeHead(415, { ...securityHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Content-Type must be application/json' }));
+        return;
+      }
+    }
+
     const parsedUrl = new URL(req.url || '/', expectedOrigin);
 
     if (req.method === 'GET' && parsedUrl.pathname === '/approve') {
@@ -595,13 +616,23 @@ export async function startLocalWebAuthnApprovalServer(
 
     try {
       if (req.method === 'POST' && parsedUrl.pathname === '/api/enroll') {
+        if (settled || Date.now() > expiresAt) {
+          res.writeHead(410, { ...securityHeaders, 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Request expired or already finalized' }));
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (body.requestId !== reqData.requestId) {
+          res.writeHead(403, { ...securityHeaders, 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Request ID mismatch' }));
+          return;
+        }
         const existing = loadCredential(reqData.stateDir);
         if (existing) {
           res.writeHead(409, { ...securityHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Passkey already enrolled (remove ~/.agent2fa/webauthn.json to reset)' }));
           return;
         }
-        const body = await readJsonBody(req);
         const credentialId = typeof body.credentialId === 'string' ? body.credentialId.trim() : '';
         const publicKeySpki = typeof body.publicKeySpki === 'string' ? body.publicKeySpki.trim() : '';
         if (!credentialId || !publicKeySpki) {
@@ -657,24 +688,26 @@ export async function startLocalWebAuthnApprovalServer(
       }
 
       if (req.method === 'POST' && parsedUrl.pathname === '/api/verify') {
-        const challenge = activeChallenge;
-        activeChallenge = null; // Consume immediately (single-use challenge, fail-closed)
-
         if (settled || Date.now() > expiresAt) {
           res.writeHead(410, { ...securityHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Request expired or already finalized' }));
           return;
         }
-        if (!challenge) {
-          res.writeHead(403, { ...securityHeaders, 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'No active WebAuthn challenge (fail-closed)' }));
-          return;
-        }
 
         const body = await readJsonBody(req);
+        // N4: Verify requestId BEFORE consuming activeChallenge so invalid requests cannot wipe an in-flight challenge.
         if (body.requestId !== reqData.requestId) {
           res.writeHead(403, { ...securityHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Request ID mismatch' }));
+          return;
+        }
+
+        const challenge = activeChallenge;
+        activeChallenge = null; // Consume immediately (single-use challenge, fail-closed)
+
+        if (!challenge) {
+          res.writeHead(403, { ...securityHeaders, 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'No active WebAuthn challenge (fail-closed)' }));
           return;
         }
 

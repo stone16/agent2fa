@@ -6,7 +6,7 @@
 
 **Out-of-band 2FA (Touch ID & Telegram) before your AI browser agent clicks Pay, Delete, or Send.**
 
-Banks recently made clear that customers bear the loss when AI browser agents misclick or get prompt-injected. In-page confirmation popups can be clicked by agents — Agent2FA moves approval out of the web page into an isolated hardware-backed confirmation sheet or directly to your phone.
+Major US banks updated customer guidance clarifying that users bear liability for unauthorized AI agent purchases (reported Nov 2026 by TechRadar & Bloomberg). In-page confirmation popups can be clicked by agents — Agent2FA moves approval out of the web page into an isolated hardware-backed confirmation sheet or directly to your phone.
 
 ### What's Included in `v0.1.0`
 
@@ -20,10 +20,10 @@ Banks recently made clear that customers bear the loss when AI browser agents mi
   - Fail-closed 60-second single-use grants strictly bound to `host + actionHash`, immediately re-locking after one use and rejecting replays.
 - **Human Minimal v2 UI + Complete Bilingual i18n (`en` & `zh-CN`)**
   - Calm consumer hardware-security confirmation sheet (`approve.html`), toolbar popover (`popup.html`), and settings/activity console (`options.html`) with live `EN / 中文` switching.
-- **Single-File Companion MCP CLI (`packages/mcp-cli` · `npx agent2fa mcp`)**
-  - Standard stdio JSON-RPC 2.0 MCP server exposing `request_approval` for Claude Code, OpenClaw, Cursor, and Browser Use.
-  - Supports BYO Telegram Bot and an ephemeral `http://localhost:<port>` WebAuthn approval server (never `127.0.0.1`), minting 60-second single-use HMAC-SHA256 grant tokens (`a2fa1_...`) and writing redacted `0600` JSONL audit logs to `~/.agent2fa/audit.jsonl`.
-  - CLI rule evaluator: `agent2fa check --url <url> [--action <text>]`.
+- **Single-File Companion MCP CLI (`@agent2fa/mcp-cli` · `node packages/mcp-cli/dist/index.js mcp`)**
+  - Standard stdio JSON-RPC 2.0 MCP server exposing a cooperative `request_approval` approval gate for Claude Code, OpenClaw, Cursor, and Browser Use (automatic hard-blocking is enforced by the Chrome extension's DNR + isolated-world layers).
+  - Supports BYO Telegram Bot (use a separate Bot Token from the extension if running both simultaneously; set `AGENT2FA_TELEGRAM_USER_ID` for group chats) and an ephemeral `http://localhost:<port>` WebAuthn approval server (never `127.0.0.1`, with strict same-origin + `application/json` CSRF protection), minting 60-second single-use HMAC-SHA256 grant tokens (`a2fa1_...`) and writing redacted `0600` JSONL audit logs to `~/.agent2fa/audit.jsonl`.
+  - CLI rule evaluator: `node packages/mcp-cli/dist/index.js check --url <url> [--action <text>]`.
 - **Shared Deterministic Rule Pack (`packages/rules`)**
   - Declarative `default-rules.v1.json` covering major payment gateways, cloud billing consoles, domain registrars, and destructive actions with zero-false-positive editorial exclusions (`/docs/`, `/blog/`, `/en-us/docs/`, query-string immunity).
 

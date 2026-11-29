@@ -15,7 +15,7 @@
   <img src="./docs/assets/demo.gif" alt="Agent2FA 15-second demo: prompt-injected AI agent hard-blocked at the network layer and vetoed out-of-band via phone Telegram / Touch ID" width="100%" />
 </p>
 
-Major US banks (Citi, PNC, JPMorgan, Bank of America — Nov 2026) made it clear: **customers bear the loss** when an AI agent misclicks or falls for an indirect prompt injection in your logged-in browser.
+Major US banks updated customer guidance clarifying that **users bear liability for unauthorized AI agent purchases** (reported Nov 2026 by TechRadar & Bloomberg) — whether triggered by a misclick or an indirect prompt injection in your logged-in browser.
 
 In-page confirmation popups don't work — a browser agent can click "Confirm" itself or bypass DOM listeners with `fetch()` / `form.submit()`. **Agent2FA** hard-blocks high-risk actions at Chrome's MV3 network + isolated-world layers and moves approval **out-of-band** to your hardware biometric (**Touch ID / Windows Hello / Phone Passkey QR**) or your own **Telegram Bot**.
 
@@ -92,12 +92,13 @@ Security tools earn trust by stating exact boundaries — not claiming "100% unb
 - **Actively Adversarial Local Malware**: a local process with unrestricted OS keyboard/mouse control or raw CDP access that intentionally disables extensions (`chrome://extensions`), attaches to the extension Service Worker to clear DNR rules, uses CDP `WebAuthn.addVirtualAuthenticator`, or spawns a separate `--disable-extensions` browser cannot be stopped by a consumer extension alone. *(Preventing local adversarial CDP requires Chrome enterprise policies such as `ExtensionInstallForcelist` + `RemoteDebuggingAllowed=false`.)*
 - **Closed Shadow DOM Custom Elements**: open Shadow DOM buttons are intercepted via `composedPath()`; closed shadow roots hide internal nodes per DOM spec (network-layer DNR still hard-blocks guarded checkout/billing endpoints).
 - **Zero-Signal Unlabeled Buttons on Unknown Domains**: unlabeled `<canvas>` buttons posting to arbitrary non-payment paths on unfamiliar domains when "All websites" isn't enabled.
+- **Cooperative MCP Tool Scope**: the optional `request_approval` MCP CLI tool is a **cooperative, advisory approval gate** for policy-following agents (a prompt-injected agent can choose not to call it); automatic, non-bypassable hard-blocking is enforced out-of-band by the Chrome extension's MV3 DNR + isolated-world layers.
 
 ---
 
-## Companion MCP CLI (`npx agent2fa mcp`)
+## Companion MCP CLI (`@agent2fa/mcp-cli`)
 
-For **Claude Code**, **OpenClaw**, **Cursor**, and **Browser Use**, `@agent2fa/mcp-cli` bundles a single-file, zero-runtime-dependency Node ESM MCP server (`packages/mcp-cli/dist/index.js`) exposing `request_approval`:
+For **Claude Code**, **OpenClaw**, **Cursor**, and **Browser Use**, `@agent2fa/mcp-cli` bundles a single-file, zero-runtime-dependency Node ESM MCP server (`packages/mcp-cli/dist/index.js`) exposing a **cooperative `request_approval` approval gate** (hard network/DOM blocking is enforced automatically by the Chrome extension):
 
 ```json
 {
@@ -115,10 +116,10 @@ For **Claude Code**, **OpenClaw**, **Cursor**, and **Browser Use**, `@agent2fa/m
 }
 ```
 
-*(Once published to npm, swap `command`/`args` for `"command": "npx", "args": ["-y", "agent2fa", "mcp"]`.)*
+> **Install note:** `@agent2fa/mcp-cli` is not yet published to npm — build from source (`npm install && npm run build`) and run `node packages/mcp-cli/dist/index.js mcp` directly so you never risk pulling an unrelated/squatted unscoped package.
 
-- **Default (No Env Vars Needed)**: starts an ephemeral local WebAuthn confirmation server strictly on **`http://localhost:<port>`** (never `127.0.0.1`, which browsers reject with `SecurityError`), verifies ECDSA P-256 + `UP`/`UV` + `rpIdHash = SHA-256("localhost")` server-side using `node:crypto`, and mints a 60-second single-use HMAC-SHA256 grant token (`a2fa1_...`).
-- **BYO Telegram Mode**: set `AGENT2FA_TELEGRAM_BOT_TOKEN` and `AGENT2FA_TELEGRAM_CHAT_ID` (plus optional `AGENT2FA_TELEGRAM_USER_ID` to lock group chats to your own Telegram user ID).
+- **Default (No Env Vars Needed)**: starts an ephemeral local WebAuthn confirmation server strictly on **`http://localhost:<port>`** (never `127.0.0.1`, which browsers reject with `SecurityError`), rejects cross-origin/`text/plain` CSRF requests, verifies ECDSA P-256 + `UP`/`UV` + `rpIdHash = SHA-256("localhost")` server-side using `node:crypto`, and mints a 60-second single-use HMAC-SHA256 grant token (`a2fa1_...`).
+- **BYO Telegram Mode**: set `AGENT2FA_TELEGRAM_BOT_TOKEN` and `AGENT2FA_TELEGRAM_CHAT_ID` (plus `AGENT2FA_TELEGRAM_USER_ID` whenever using a group chat to restrict approval taps to your own `from.id`). **If you use Telegram in both the Chrome extension and the MCP CLI, create a separate Bot Token for each** so their `getUpdates` loops do not consume each other's callbacks.
 - **Redacted `0600` Audit Log**: appended to `~/.agent2fa/audit.jsonl` (override with `AGENT2FA_STATE_DIR`).
 - **CLI Rule Check**:
   ```bash
@@ -217,7 +218,7 @@ npm run package:cws # Build & verify deterministic Chrome Web Store zip archive
 
 ## Roadmap
 
-- **v0.1.0 (Current)**: Dual-layer Chrome MV3 guard (DNR + isolated DOM + open Shadow DOM), native WebAuthn + BYO Telegram approvals (`from.id` allowlist), bilingual EN/中文 Human Minimal UI, single-file `npx agent2fa mcp` companion CLI, CWS packaging.
+- **v0.1.0 (Current)**: Dual-layer Chrome MV3 guard (DNR + isolated DOM + open Shadow DOM), native WebAuthn + BYO Telegram approvals (`from.id` allowlist), bilingual EN/中文 Human Minimal UI, single-file `@agent2fa/mcp-cli` companion CLI, CWS packaging.
 - **v0.2 — W3C WebMCP Interception**: Activate the reserved `document.modelContext.registerTool()` hook seam in [`packages/extension/src/content/webmcp-hook.ts`](./packages/extension/src/content/webmcp-hook.ts) to gate high-risk browser-exposed WebMCP tool calls with the same out-of-band 2FA flow.
 - **v0.3 — Optional Native OS Biometric Hardening**: Optional signed Native Messaging helper (`LAContext` on macOS / Windows Hello native prompt) for users who want authentication outside the browser process without Telegram.
 

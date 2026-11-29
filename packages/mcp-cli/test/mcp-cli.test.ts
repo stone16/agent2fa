@@ -340,22 +340,80 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       const ipRes = await fetch(`http://127.0.0.1:${parsed.port}/api/request?req=${reqId}`);
       assert.equal(ipRes.status, 403);
 
-      // Enroll P-256 credential on localhost
+      const webauthnJsonPath = path.join(stateDir, 'webauthn.json');
+
+      // B1-1: Cross-origin POST /api/enroll (even with valid JSON + requestId) MUST be rejected (403) & not write webauthn.json
+      const csrfOriginRes = await fetch(`${origin}/api/enroll`, {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requestId: reqId,
+          credentialId: 'attacker-origin-cred',
+          publicKeySpki: spkiDer.toString('base64url'),
+        }),
+      });
+      assert.equal(csrfOriginRes.status, 403);
+      assert.equal(fs.existsSync(webauthnJsonPath), false, 'B1: Cross-origin enroll must never write webauthn.json');
+
+      // B1-2: CORS-simple Content-Type: text/plain POST /api/enroll MUST be rejected (415) & not write webauthn.json
+      const textPlainRes = await fetch(`${origin}/api/enroll`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain',
+        },
+        body: JSON.stringify({
+          requestId: reqId,
+          credentialId: 'attacker-textplain-cred',
+          publicKeySpki: spkiDer.toString('base64url'),
+        }),
+      });
+      assert.equal(textPlainRes.status, 415);
+      assert.equal(fs.existsSync(webauthnJsonPath), false, 'B1: text/plain enroll must never write webauthn.json');
+
+      // B1-3: Missing or wrong requestId on POST /api/enroll MUST be rejected (403) & not write webauthn.json
+      const missingReqIdRes = await fetch(`${origin}/api/enroll`, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          credentialId: 'attacker-noreq-cred',
+          publicKeySpki: spkiDer.toString('base64url'),
+        }),
+      });
+      assert.equal(missingReqIdRes.status, 403);
+      const wrongReqIdRes = await fetch(`${origin}/api/enroll`, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: '00000000000000000000000000000000',
+          credentialId: 'attacker-wrongreq-cred',
+          publicKeySpki: spkiDer.toString('base64url'),
+        }),
+      });
+      assert.equal(wrongReqIdRes.status, 403);
+      assert.equal(fs.existsSync(webauthnJsonPath), false, 'B1: Invalid requestId enroll must never write webauthn.json');
+
+      // Legitimate same-origin application/json + matching requestId enroll succeeds!
       const enrollRes = await fetch(`${origin}/api/enroll`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { Origin: origin, 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify({
+          requestId: reqId,
           credentialId: credId,
           publicKeySpki: spkiDer.toString('base64url'),
         }),
       });
       assert.equal(enrollRes.status, 200);
+      assert.equal(fs.existsSync(webauthnJsonPath), true);
 
       // Attempting to overwrite enrolled credential MUST fail (409)
       const overwriteRes = await fetch(`${origin}/api/enroll`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          requestId: reqId,
           credentialId: 'attacker-cred',
           publicKeySpki: spkiDer.toString('base64url'),
         }),
@@ -428,15 +486,26 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
         false
       );
 
-      // Issue challenge #2 and submit VALID ECDSA P-256 assertion -> approves!
+      // Issue challenge #2 -> N4 check: bad requestId MUST NOT wipe activeChallenge!
       const ch2 = (await (
         await fetch(`${origin}/api/challenge`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { Origin: origin, 'Content-Type': 'application/json' },
           body: JSON.stringify({ requestId: reqId }),
         })
       ).json()) as { challenge: string };
 
+      const badReqVerify = await fetch(`${origin}/api/verify`, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'ffffffffffffffffffffffffffffffff',
+          credentialId: credId,
+        }),
+      });
+      assert.equal(badReqVerify.status, 403);
+
+      // Submit VALID ECDSA P-256 assertion using ch2 -> still approves because bad requestId did not wipe activeChallenge!
       const validAssertion = buildSignedAssertion({
         privateKey,
         challengeB64u: ch2.challenge,
@@ -447,7 +516,7 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       });
       const okRes = await fetch(`${origin}/api/verify`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           requestId: reqId,
           credentialId: credId,
@@ -528,6 +597,76 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
     } finally {
       await handle.close();
       fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('catches handler/stateDir errors fail-closed (-32603) without crashing and caps stdio input buffer at 1 MiB (-32700) (N1 & N2)', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const chunks: string[] = [];
+    stdout.on('data', (c) => chunks.push(c.toString('utf8')));
+
+    // N1: Unwriteable stateDir (/dev/null/impossible-subdir) causes ENOTDIR inside requestApproval
+    const srv = startMcpStdioServer(stdin, stdout, {
+      approvalOptions: {
+        stateDir: '/dev/null/agent2fa-unwriteable',
+        timeoutMs: 250,
+        telegramConfig: null,
+        openBrowser: false,
+      },
+    });
+
+    try {
+      stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'tools/call',
+          params: {
+            name: 'request_approval',
+            arguments: {
+              action: 'Pay $50',
+              url: 'https://checkout.stripe.com/c/pay/cs_live_test123',
+            },
+          },
+        })}\n`
+      );
+      stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'ping' })}\n`);
+
+      await new Promise((r) => setTimeout(r, 450));
+      const responses = chunks
+        .join('')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { id: number | null; result?: unknown; error?: { code: number; message: string } });
+
+      const errResp = responses.find((r) => r.id === 10);
+      assert.ok(errResp, 'Failed tools/call must receive a JSON-RPC error reply');
+      assert.equal(errResp.error?.code, -32603);
+
+      const pingResp = responses.find((r) => r.id === 11);
+      assert.ok(pingResp, 'Server must stay alive and answer subsequent ping after -32603');
+      assert.deepEqual(pingResp.result, {});
+
+      // N2: Oversized > 1 MiB input line returns -32700 Parse error and server stays alive for next ping
+      chunks.length = 0;
+      stdin.write('A'.repeat(1024 * 1024 + 32));
+      stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 12, method: 'ping' })}\n`);
+      await new Promise((r) => setTimeout(r, 60));
+
+      const afterOversize = chunks
+        .join('')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { id: number | null; result?: unknown; error?: { code: number } });
+
+      assert.equal(afterOversize[0]?.error?.code, -32700);
+      assert.equal(afterOversize[1]?.id, 12);
+      assert.deepEqual(afterOversize[1]?.result, {});
+    } finally {
+      srv.close();
     }
   });
 });

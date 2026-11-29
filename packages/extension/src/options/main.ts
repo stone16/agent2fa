@@ -7,6 +7,8 @@ import { base64UrlToBytes, bytesToBase64Url } from '../shared/webauthn.js';
 
 const isPreviewDemo = new URLSearchParams(location.search).get('preview') === '1';
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing element #${id}`);
@@ -20,17 +22,31 @@ interface OptionsState {
   hasAllSites: boolean;
 }
 
-function formatIsoDate(ts: number): string {
-  return new Date(ts).toISOString().slice(0, 10);
+function formatShortDate(ts: number): string {
+  const d = new Date(ts);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
 
-function formatIsoDateTime(ts: number): string {
-  const iso = new Date(ts).toISOString();
-  return `${iso.slice(0, 10)} ${iso.slice(11, 19)}`;
+function formatShortDateTime(ts: number): string {
+  const d = new Date(ts);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${hh}:${mm}`;
 }
 
-function formatDecisionLabel(decision: AuditEntry['decision']): string {
-  return decision === 'replayed-rejected' ? 'REPLAY DENIED' : decision.toUpperCase();
+function formatDecision(decision: AuditEntry['decision']): { label: string; dotClass: string } {
+  switch (decision) {
+    case 'approved':
+      return { label: 'Approved', dotClass: 'dot-ok' };
+    case 'replayed-rejected':
+      return { label: 'Replay blocked', dotClass: 'dot-danger' };
+    case 'expired':
+      return { label: 'Expired', dotClass: 'dot-muted' };
+    case 'denied':
+    case 'blocked':
+    default:
+      return { label: 'Blocked', dotClass: 'dot-danger' };
+  }
 }
 
 let currentState: OptionsState | null = null;
@@ -48,6 +64,11 @@ function parseLines(val: string): string[] {
     .filter(Boolean);
 }
 
+function syncTelegramFieldState(): void {
+  const enabled = ($('tg-enabled') as HTMLInputElement).checked;
+  $('tg-fields').dataset.disabled = String(!enabled);
+}
+
 function renderAuditTable(entries: AuditEntry[]): void {
   const filter = (($('audit-filter') as HTMLSelectElement).value || 'all').toLowerCase();
   const tbody = $('audit-tbody');
@@ -56,14 +77,18 @@ function renderAuditTable(entries: AuditEntry[]): void {
   const filtered = entries
     .slice()
     .reverse()
-    .filter((e) => filter === 'all' || e.decision === filter);
+    .filter((e) => {
+      if (filter === 'all') return true;
+      if (filter === 'blocked') return e.decision === 'blocked' || e.decision === 'denied';
+      return e.decision === filter;
+    });
 
   if (filtered.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 6;
+    td.colSpan = 4;
     td.className = 'table-empty';
-    td.textContent = 'No matching audit entries.';
+    td.textContent = 'No matching activity yet.';
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
@@ -71,33 +96,36 @@ function renderAuditTable(entries: AuditEntry[]): void {
 
   for (const e of filtered.slice(0, 100)) {
     const tr = document.createElement('tr');
+
     const timeTd = document.createElement('td');
-    timeTd.className = 'mono';
-    timeTd.textContent = formatIsoDateTime(e.ts);
+    timeTd.className = 'audit-cell-time';
+    timeTd.textContent = formatShortDateTime(e.ts);
 
     const hostTd = document.createElement('td');
-    hostTd.className = 'mono';
+    hostTd.className = 'audit-cell-site';
     hostTd.textContent = e.host || '—';
 
-    const catTd = document.createElement('td');
-    catTd.textContent = e.category;
-
     const actionTd = document.createElement('td');
+    actionTd.className = 'audit-cell-action';
     actionTd.textContent =
       e.amount && !e.actionText.includes(e.amount)
         ? `${e.actionText} (${e.amount})`
         : e.actionText;
 
-    const chanTd = document.createElement('td');
-    chanTd.textContent = e.channel;
-
     const decTd = document.createElement('td');
-    const pill = document.createElement('span');
-    pill.className = `decision-pill dec-${e.decision}`;
-    pill.textContent = formatDecisionLabel(e.decision);
-    decTd.appendChild(pill);
+    decTd.className = 'audit-cell-result';
+    const { label, dotClass } = formatDecision(e.decision);
+    const wrap = document.createElement('span');
+    wrap.className = 'result-inline';
+    const dot = document.createElement('span');
+    dot.className = `status-dot ${dotClass}`;
+    dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.textContent = label;
+    wrap.append(dot, text);
+    decTd.appendChild(wrap);
 
-    tr.append(timeTd, hostTd, catTd, actionTd, chanTd, decTd);
+    tr.append(timeTd, hostTd, actionTd, decTd);
     tbody.appendChild(tr);
   }
 }
@@ -105,56 +133,100 @@ function renderAuditTable(entries: AuditEntry[]): void {
 function renderState(state: OptionsState): void {
   currentState = state;
 
-  // WebAuthn passkey card
+  // Unlock method
+  const passkeyDot = $('passkey-dot');
+  const passkeyMeta = $('passkey-meta');
+  const enrollBtn = $('btn-enroll-passkey') as HTMLButtonElement;
+  const testBtn = $('btn-test-passkey') as HTMLButtonElement;
+  const resetBtn = $('btn-reset-passkey') as HTMLButtonElement;
+
   if (state.webauthn) {
-    $('passkey-state').textContent = 'Enrolled';
-    $('passkey-state').className = 'status-chip chip-ok';
-    $('passkey-meta').textContent = `${state.webauthn.label} · ES256 (P-256) · Enrolled ${formatIsoDate(
-      state.webauthn.enrolledAt
-    )} · Sign count: ${state.webauthn.signCount}`;
-    ($('btn-test-passkey') as HTMLButtonElement).disabled = false;
-    ($('btn-reset-passkey') as HTMLButtonElement).disabled = false;
+    passkeyDot.className = 'status-dot dot-ok';
+    passkeyMeta.textContent = '';
+    const ready = document.createElement('span');
+    ready.textContent = 'Touch ID is ready';
+    const added = document.createElement('span');
+    added.className = 'status-summary-muted';
+    added.textContent = ` · Added ${formatShortDate(state.webauthn.enrolledAt)}`;
+    passkeyMeta.append(ready, added);
+    enrollBtn.hidden = true;
+    testBtn.hidden = false;
+    testBtn.disabled = false;
+    resetBtn.hidden = false;
+    resetBtn.disabled = false;
   } else {
-    $('passkey-state').textContent = 'Not enrolled';
-    $('passkey-state').className = 'status-chip chip-warn';
-    $('passkey-meta').textContent = 'No passkey enrolled yet. Click "Enroll Passkey" to bind Touch ID / Windows Hello.';
-    ($('btn-test-passkey') as HTMLButtonElement).disabled = true;
-    ($('btn-reset-passkey') as HTMLButtonElement).disabled = true;
+    passkeyDot.className = 'status-dot dot-muted';
+    passkeyMeta.textContent = 'Not set up yet';
+    enrollBtn.hidden = false;
+    testBtn.hidden = true;
+    resetBtn.hidden = true;
   }
 
-  // Telegram & Webhook (N1: raw botToken is never sent back from SW)
+  // Phone approval (N1: raw botToken is never sent back from SW)
   ($('tg-enabled') as HTMLInputElement).checked = state.settings.telegram.enabled;
   const tgTokenInput = $('tg-token') as HTMLInputElement;
   tgTokenInput.value = '';
   tgTokenInput.placeholder = state.settings.telegram.hasBotToken
-    ? '•••••••••••• (saved locally — leave blank to keep)'
-    : '123456:ABC-DEF...';
+    ? 'Saved locally — leave blank to keep'
+    : 'Paste token from @BotFather';
   ($('tg-chat-id') as HTMLInputElement).value = state.settings.telegram.chatId;
   ($('tg-api-base') as HTMLInputElement).value = state.settings.telegram.apiBase;
+  syncTelegramFieldState();
 
   ($('wh-enabled') as HTMLInputElement).checked = state.settings.webhook.enabled;
   ($('wh-provider') as HTMLSelectElement).value = state.settings.webhook.provider;
   ($('wh-url') as HTMLInputElement).value = state.settings.webhook.url;
 
-  // Categories & Policy
-  ($('cat-payment-url') as HTMLInputElement).checked = state.settings.policy.enabledCategories.payment_url;
-  ($('cat-payment-form') as HTMLInputElement).checked = state.settings.policy.enabledCategories.payment_form;
-  ($('cat-payment-action') as HTMLInputElement).checked = state.settings.policy.enabledCategories.payment_action;
-  ($('cat-destructive-action') as HTMLInputElement).checked = state.settings.policy.enabledCategories.destructive_action;
+  // What to block
+  ($('cat-payment-url') as HTMLInputElement).checked =
+    state.settings.policy.enabledCategories.payment_url ||
+    state.settings.policy.enabledCategories.payment_action;
+  ($('cat-payment-form') as HTMLInputElement).checked =
+    state.settings.policy.enabledCategories.payment_form;
+  ($('cat-destructive-action') as HTMLInputElement).checked =
+    state.settings.policy.enabledCategories.destructive_action;
   ($('auto-activate') as HTMLInputElement).checked = state.settings.autoActivateOnAutomation;
 
-  ($('policy-allowlist') as HTMLTextAreaElement).value = state.settings.policy.allowlistHosts.join('\n');
-  ($('policy-blocklist') as HTMLTextAreaElement).value = state.settings.policy.blockedHosts.join('\n');
-  ($('policy-keywords') as HTMLTextAreaElement).value = state.settings.policy.blockedKeywords.join('\n');
+  ($('policy-allowlist') as HTMLTextAreaElement).value =
+    state.settings.policy.allowlistHosts.join('\n');
+  ($('policy-blocklist') as HTMLTextAreaElement).value =
+    state.settings.policy.blockedHosts.join('\n');
+  ($('policy-keywords') as HTMLTextAreaElement).value =
+    state.settings.policy.blockedKeywords.join('\n');
 
   // All-sites permission
-  $('all-sites-badge').textContent = state.hasAllSites ? 'ALL SITES ACTIVE' : 'MINIMAL HOSTS ONLY';
-  $('all-sites-badge').className = state.hasAllSites ? 'status-chip chip-ok' : 'status-chip chip-neutral';
+  $('all-sites-sub').textContent = state.hasAllSites
+    ? 'Protecting every website you visit'
+    : 'Currently protecting popular checkout & billing sites';
   ($('btn-toggle-all-sites') as HTMLButtonElement).textContent = state.hasAllSites
-    ? 'Revoke All-Sites Permission'
-    : 'Grant All-Sites Protection (<all_urls>)';
+    ? 'Revoke'
+    : 'Enable';
 
   renderAuditTable(state.auditLog);
+}
+
+async function saveRules(statusMessage = 'Saved.'): Promise<void> {
+  if (isPreviewDemo) return;
+  const paymentsEnabled = ($('cat-payment-url') as HTMLInputElement).checked;
+  await chrome.runtime.sendMessage({
+    type: 'UPDATE_SETTINGS',
+    settings: {
+      autoActivateOnAutomation: ($('auto-activate') as HTMLInputElement).checked,
+      policy: {
+        allowlistHosts: parseLines(($('policy-allowlist') as HTMLTextAreaElement).value),
+        blockedHosts: parseLines(($('policy-blocklist') as HTMLTextAreaElement).value),
+        blockedKeywords: parseLines(($('policy-keywords') as HTMLTextAreaElement).value),
+        enabledCategories: {
+          payment_url: paymentsEnabled,
+          payment_form: ($('cat-payment-form') as HTMLInputElement).checked,
+          payment_action: paymentsEnabled,
+          destructive_action: ($('cat-destructive-action') as HTMLInputElement).checked,
+        },
+      },
+    },
+  });
+  setStatus('rules-status', statusMessage, 'success');
+  await loadState();
 }
 
 async function loadState(): Promise<void> {
@@ -195,7 +267,7 @@ async function loadState(): Promise<void> {
         authenticatorAttachment: 'platform',
         enrolledAt: now - 3 * 86_400_000,
         signCount: 11,
-        label: 'Device Biometric Passkey',
+        label: 'Touch ID',
       },
       hasAllSites: true,
       auditLog: [
@@ -217,7 +289,8 @@ async function loadState(): Promise<void> {
           host: 'checkout.stripe.com',
           category: 'payment_action',
           ruleId: 'grant.replay',
-          actionText: 'Replay attempt rejected',
+          actionText: 'Pay $1,999.00',
+          amount: '$1,999.00',
           sanitizedUrl: 'https://checkout.stripe.com/c/pay/cs_live_demo',
           channel: 'auto-deny',
           decision: 'replayed-rejected',
@@ -256,7 +329,7 @@ async function loadState(): Promise<void> {
 $('btn-enroll-passkey').addEventListener('click', async () => {
   if (isPreviewDemo) return;
   try {
-    setStatus('passkey-status', 'Waiting for Touch ID / Passkey enrollment…', 'info');
+    setStatus('passkey-status', 'Follow your device prompt to finish setup…', 'info');
     const challenge = new Uint8Array(32);
     crypto.getRandomValues(challenge);
     const userId = new Uint8Array(16);
@@ -276,10 +349,10 @@ $('btn-enroll-passkey').addEventListener('click', async () => {
       },
     })) as PublicKeyCredential | null;
 
-    if (!cred) throw new Error('Enrollment cancelled');
+    if (!cred) throw new Error('Setup cancelled.');
     const resp = cred.response as AuthenticatorAttestationResponse;
     const spki = resp.getPublicKey();
-    if (!spki) throw new Error('Public key unavailable');
+    if (!spki) throw new Error('Could not read passkey from this device.');
 
     const record: WebAuthnCredentialRecord = {
       credentialId: bytesToBase64Url(new Uint8Array(cred.rawId)),
@@ -288,20 +361,20 @@ $('btn-enroll-passkey').addEventListener('click', async () => {
       authenticatorAttachment: 'platform',
       enrolledAt: Date.now(),
       signCount: 0,
-      label: 'Device Biometric Passkey',
+      label: 'Touch ID',
     };
     await chrome.runtime.sendMessage({ type: 'SAVE_WEBAUTHN_CREDENTIAL', credential: record });
-    setStatus('passkey-status', 'Passkey enrolled successfully.', 'success');
+    setStatus('passkey-status', 'Touch ID is ready.', 'success');
     await loadState();
   } catch (err) {
-    setStatus('passkey-status', err instanceof Error ? err.message : 'Enrollment failed', 'error');
+    setStatus('passkey-status', err instanceof Error ? err.message : 'Setup failed.', 'error');
   }
 });
 
 $('btn-test-passkey').addEventListener('click', async () => {
   if (isPreviewDemo || !currentState?.webauthn) return;
   try {
-    setStatus('passkey-status', 'Verifying Passkey…', 'info');
+    setStatus('passkey-status', 'Waiting for Touch ID…', 'info');
     const challenge = new Uint8Array(32);
     crypto.getRandomValues(challenge);
     const assertion = (await navigator.credentials.get({
@@ -317,18 +390,22 @@ $('btn-test-passkey').addEventListener('click', async () => {
         timeout: 60_000,
       },
     })) as PublicKeyCredential | null;
-    if (!assertion) throw new Error('Verification cancelled');
-    setStatus('passkey-status', 'Passkey self-test verified (UV=true).', 'success');
+    if (!assertion) throw new Error('Verification cancelled.');
+    setStatus('passkey-status', 'Touch ID verified.', 'success');
   } catch (err) {
-    setStatus('passkey-status', err instanceof Error ? err.message : 'Test failed', 'error');
+    setStatus('passkey-status', err instanceof Error ? err.message : 'Test failed.', 'error');
   }
 });
 
 $('btn-reset-passkey').addEventListener('click', async () => {
   if (isPreviewDemo) return;
   await chrome.runtime.sendMessage({ type: 'SAVE_WEBAUTHN_CREDENTIAL', credential: null });
-  setStatus('passkey-status', 'Passkey cleared.', 'info');
+  setStatus('passkey-status', 'Unlock method reset.', 'info');
   await loadState();
+});
+
+$('tg-enabled').addEventListener('change', () => {
+  syncTelegramFieldState();
 });
 
 $('btn-save-channels').addEventListener('click', async () => {
@@ -363,42 +440,29 @@ $('btn-save-channels').addEventListener('click', async () => {
       },
     },
   });
-  setStatus('channels-status', 'Saved locally in chrome.storage.local (zero cloud sync).', 'success');
+  setStatus('channels-status', 'Saved locally on this device.', 'success');
   await loadState();
 });
 
 $('btn-test-telegram').addEventListener('click', async () => {
   if (isPreviewDemo) return;
-  setStatus('channels-status', 'Sending Telegram test ping…', 'info');
+  setStatus('channels-status', 'Sending test message…', 'info');
   const res = (await chrome.runtime.sendMessage({ type: 'TEST_TELEGRAM' })) as { ok: boolean; error?: string };
   setStatus(
     'channels-status',
-    res.ok ? 'Telegram test ping delivered!' : `Telegram error: ${res.error || 'unknown'}`,
+    res.ok ? 'Test message sent to Telegram.' : `Could not reach Telegram: ${res.error || 'unknown error'}`,
     res.ok ? 'success' : 'error'
   );
 });
 
-$('btn-save-rules').addEventListener('click', async () => {
-  if (isPreviewDemo) return;
-  await chrome.runtime.sendMessage({
-    type: 'UPDATE_SETTINGS',
-    settings: {
-      autoActivateOnAutomation: ($('auto-activate') as HTMLInputElement).checked,
-      policy: {
-        allowlistHosts: parseLines(($('policy-allowlist') as HTMLTextAreaElement).value),
-        blockedHosts: parseLines(($('policy-blocklist') as HTMLTextAreaElement).value),
-        blockedKeywords: parseLines(($('policy-keywords') as HTMLTextAreaElement).value),
-        enabledCategories: {
-          payment_url: ($('cat-payment-url') as HTMLInputElement).checked,
-          payment_form: ($('cat-payment-form') as HTMLInputElement).checked,
-          payment_action: ($('cat-payment-action') as HTMLInputElement).checked,
-          destructive_action: ($('cat-destructive-action') as HTMLInputElement).checked,
-        },
-      },
-    },
+for (const id of ['cat-payment-url', 'cat-payment-form', 'cat-destructive-action', 'auto-activate']) {
+  $(id).addEventListener('change', () => {
+    void saveRules('Protection settings updated.');
   });
-  setStatus('rules-status', 'Rules updated and DNR session rules synced.', 'success');
-  await loadState();
+}
+
+$('btn-save-rules').addEventListener('click', () => {
+  void saveRules('Custom sites & keywords saved.');
 });
 
 $('btn-toggle-all-sites').addEventListener('click', async () => {
@@ -422,7 +486,7 @@ $('btn-export-audit').addEventListener('click', () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `agent2fa-audit-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `agent2fa-activity-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
 });

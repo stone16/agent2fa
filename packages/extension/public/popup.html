@@ -12,58 +12,54 @@
         <img src="icons/icon-32.png" alt="Agent2FA" />
         <span>Agent2FA</span>
       </div>
-      <span class="popup-version">v0.1.0 · MV3</span>
+      <button id="agent-mode-toggle" type="button" class="toggle-btn" data-armed="true" aria-pressed="true">
+        <span id="switch-state-text" class="toggle-state-text">On</span>
+        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+      </button>
     </header>
 
-    <main class="popup-content">
-      <button id="agent-mode-toggle" type="button" class="mode-switch" data-armed="true" aria-pressed="true">
-        <div>
-          <div id="mode-label" class="mode-title">ARMED</div>
-          <div id="mode-sublabel" class="mode-sub">DNR network hard-block + isolated DOM interception active</div>
+    <main>
+      <section class="popup-section">
+        <h1 id="mode-label" class="popup-status-title">Protection is on</h1>
+        <p id="mode-sublabel" class="popup-status-desc">
+          Pauses before AI pays, enters a card, or deletes.
+        </p>
+        <div id="automation-banner" class="popup-session-note" hidden>
+          <span class="status-dot dot-muted" aria-hidden="true"></span>
+          <span id="automation-text"></span>
         </div>
-        <div class="switch-track"><div class="switch-thumb"></div></div>
-      </button>
+      </section>
 
-      <div id="automation-banner" class="auto-banner" hidden></div>
+      <section class="popup-section">
+        <div class="popup-scope-row">
+          <div class="popup-scope-meta">
+            <div class="popup-scope-title">All websites</div>
+            <div id="scope-sublabel" class="popup-scope-sub">
+              Protecting checkout &amp; billing sites
+            </div>
+          </div>
+          <button id="btn-all-sites" type="button" class="btn btn-secondary btn-compact">
+            Enable
+          </button>
+        </div>
+        <div class="popup-channels">
+          <span id="channels-dot" class="status-dot dot-ok" aria-hidden="true"></span>
+          <span id="channels-summary">Touch ID ready</span>
+        </div>
+      </section>
 
-      <div class="stats-grid">
-        <div class="stat-tile">
-          <div class="stat-label">Guarded Scope</div>
-          <div id="stat-domains" class="stat-val">52+</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">Blocked Today</div>
-          <div id="stat-blocked" class="stat-val">0</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">Passkey (WebAuthn)</div>
-          <div id="stat-passkey" class="stat-val">Not set</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">Telegram Push</div>
-          <div id="stat-telegram" class="stat-val">Off</div>
-        </div>
-      </div>
-
-      <button id="btn-all-sites" type="button" class="btn btn-secondary btn-full">
-        Enable All-Sites Protection (1-Click)
-      </button>
-
-      <div>
-        <div class="section-heading" style="margin-bottom: 6px;">
-          <span>Recent Sanitized Events</span>
-          <button id="btn-open-options" type="button" class="link-btn">Settings &amp; Log →</button>
-        </div>
-        <ul id="recent-audit" class="audit-list">
-          <li class="audit-empty">Loading…</li>
+      <section class="popup-recent-section">
+        <h2 class="popup-section-label">Recent</h2>
+        <ul id="recent-audit" class="activity-list">
+          <li class="activity-empty">Loading…</li>
         </ul>
-      </div>
-
-      <div class="popup-footer">
-        <span style="color: var(--ink-faint);">Zero backend · Fail-closed</span>
-        <span class="mono" style="color: var(--ink-faint); font-size: 11px;">MIT</span>
-      </div>
+      </section>
     </main>
+
+    <footer class="popup-footer">
+      <button id="btn-open-options" type="button" class="text-link-btn">Settings</button>
+      <span class="popup-version tabular">v0.1</span>
+    </footer>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

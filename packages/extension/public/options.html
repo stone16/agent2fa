@@ -3,202 +3,305 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent2FA — Settings &amp; Audit Console</title>
+    <title>Agent2FA Settings</title>
     <link rel="stylesheet" href="styles/ui.css" />
   </head>
   <body>
     <div class="options-shell">
-      <header class="options-topbar">
-        <div class="brand-lockup">
+      <header class="options-header">
+        <div class="options-title-row">
           <img src="icons/icon-48.png" alt="Agent2FA" />
-          <div>
-            <div class="brand-kicker">AGENT2FA · SECURITY CONSOLE</div>
-            <div class="brand-title">Out-of-Band 2FA Settings &amp; Local Audit Log</div>
-          </div>
+          <h1 class="options-title">Agent2FA Settings</h1>
         </div>
-        <span id="all-sites-badge" class="status-chip chip-neutral">MINIMAL HOSTS ONLY</span>
+        <p class="options-subtitle">Control how you approve sensitive AI actions.</p>
       </header>
 
-      <div class="options-grid">
-        <!-- Passkey Card -->
-        <section class="card">
-          <div class="card-header">
-            <h2 class="card-title">1. Device Passkey (WebAuthn)</h2>
-            <span id="passkey-state" class="status-chip chip-warn">Not enrolled</span>
+      <main class="settings-stack">
+        <!-- Unlock method -->
+        <section class="settings-card">
+          <div class="settings-card-head">
+            <h2 class="settings-card-title">Unlock method</h2>
           </div>
-          <p class="card-desc">
-            Zero-config local biometrics via Chrome's native extension WebAuthn (Touch ID, Windows Hello,
-            system password, or iPhone QR Passkey). Verifies ECDSA P-256 signatures and UV flags locally.
+          <p class="settings-card-desc">
+            Use Touch ID, Windows Hello, or your phone to approve blocked actions.
           </p>
-          <div id="passkey-meta" class="mono" style="font-size: 12px; color: var(--ink-muted); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;">
-            Checking credential status…
-          </div>
-          <div class="btn-row">
-            <button id="btn-enroll-passkey" type="button" class="btn btn-primary">Enroll Passkey</button>
-            <button id="btn-test-passkey" type="button" class="btn btn-secondary">Test Verify</button>
-            <button id="btn-reset-passkey" type="button" class="btn btn-danger">Reset</button>
+
+          <div class="status-action-row">
+            <div class="status-summary">
+              <span id="passkey-dot" class="status-dot dot-muted" aria-hidden="true"></span>
+              <span id="passkey-meta">Checking unlock method…</span>
+            </div>
+            <div class="btn-group">
+              <button id="btn-enroll-passkey" type="button" class="btn btn-primary btn-compact">
+                Set up Touch ID
+              </button>
+              <button id="btn-test-passkey" type="button" class="btn btn-secondary btn-compact">
+                Test
+              </button>
+              <button id="btn-reset-passkey" type="button" class="btn btn-ghost-danger btn-compact">
+                Reset
+              </button>
+            </div>
           </div>
           <div id="passkey-status" class="inline-status"></div>
-          <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--ink-muted);">
-            <strong style="color: var(--ink);">Cryptographic Guarantee:</strong>
-            <ul style="margin: 6px 0 0 18px; padding: 0; line-height: 1.65;">
-              <li>Fresh 32-byte challenge bound to <span class="mono" style="white-space: nowrap;">SHA-256(nonce|reqId|host|hash)</span>.</li>
-              <li>Verifies <span class="mono">UP</span> + <span class="mono">UV</span> authenticator flags and ECDSA P-256 signature.</li>
-              <li>Single-use unlock expires in 60s and immediately re-locks DNR on consumption.</li>
-              <li>Origin isolated to <span class="mono">chrome-extension://</span> (and frame-busted against clickjacking).</li>
-            </ul>
-          </div>
+
+          <details class="disclosure card-disclosure">
+            <summary>
+              <span>Security details</span>
+              <svg class="disclosure-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3.5L10.5 8L6 12.5" />
+              </svg>
+            </summary>
+            <div class="disclosure-body">
+              <ul class="security-bullets">
+                <li>
+                  Fresh 32-byte challenge bound to
+                  <span class="mono-detail">SHA-256(nonce|reqId|host|hash)</span>.
+                </li>
+                <li>
+                  Verifies <span class="mono-detail">UP</span> + <span class="mono-detail">UV</span>
+                  authenticator flags and ECDSA P-256 signature locally.
+                </li>
+                <li>
+                  Single-use unlock expires in 60s and immediately re-locks DNR on consumption.
+                </li>
+                <li>
+                  Origin isolated to <span class="mono-detail">chrome-extension://</span> and frame-busted
+                  against clickjacking.
+                </li>
+              </ul>
+            </div>
+          </details>
         </section>
 
-        <!-- BYO Mobile Push Card -->
-        <section class="card">
-          <div class="card-header">
-            <h2 class="card-title">2. BYO Mobile Push (Zero Backend)</h2>
-            <span class="status-chip chip-neutral">Direct API</span>
-          </div>
-          <p class="card-desc">
-            Approve or deny from your phone using your own Telegram Bot (plus optional Slack / ntfy.sh alerts).
-            Tokens stay strictly in local browser storage.
-          </p>
-
-          <label class="check-row">
-            <input id="tg-enabled" type="checkbox" />
-            Enable Telegram Inline-Button Approvals
-          </label>
-          <div class="field">
-            <label for="tg-token">Telegram Bot Token (masked)</label>
-            <input id="tg-token" type="password" placeholder="123456:ABC-DEF..." autocomplete="off" />
-          </div>
-          <div class="field">
-            <label for="tg-chat-id">Authorized Telegram Chat ID</label>
-            <input id="tg-chat-id" type="text" placeholder="e.g. 987654321" />
-          </div>
-          <div class="field">
-            <label for="tg-api-base">Telegram API Base (advanced / testing)</label>
-            <input id="tg-api-base" type="url" placeholder="https://api.telegram.org" />
+        <!-- Phone approval -->
+        <section class="settings-card">
+          <div class="settings-card-head">
+            <h2 class="settings-card-title">Phone approval</h2>
           </div>
 
-          <label class="check-row" style="margin-top: 12px;">
-            <input id="wh-enabled" type="checkbox" />
-            Enable Secondary Webhook Alert (Slack / ntfy.sh)
-          </label>
-          <div class="field">
-            <label for="wh-provider">Webhook Provider</label>
-            <select id="wh-provider">
-              <option value="slack">Slack Incoming Webhook</option>
-              <option value="ntfy">ntfy.sh Topic URL</option>
-            </select>
+          <div class="setting-row" style="margin-top: 10px;">
+            <div>
+              <div class="setting-row-title">Telegram approval</div>
+              <div class="setting-row-desc">Tap Approve or Block from your phone.</div>
+            </div>
+            <label class="switch-control" aria-label="Enable Telegram approval">
+              <input id="tg-enabled" type="checkbox" />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
           </div>
-          <div class="field">
-            <label for="wh-url">Webhook URL</label>
-            <input id="wh-url" type="url" placeholder="https://ntfy.sh/your-private-topic" />
-            <div style="font-size: 11.5px; color: var(--amber); margin-top: 4px;">
-              ntfy.sh topics are public by default — use a long random topic name or a private server.
+
+          <div id="tg-fields" class="fields-stack">
+            <div class="field">
+              <label for="tg-token">Bot token</label>
+              <input
+                id="tg-token"
+                type="password"
+                placeholder="Saved locally — leave blank to keep"
+                autocomplete="off"
+              />
+            </div>
+            <div class="field">
+              <label for="tg-chat-id">Chat ID</label>
+              <input id="tg-chat-id" type="text" placeholder="e.g. 987654321" />
             </div>
           </div>
 
-          <div class="btn-row">
-            <button id="btn-save-channels" type="button" class="btn btn-primary">Save Channels</button>
-            <button id="btn-test-telegram" type="button" class="btn btn-secondary">Send Test Ping</button>
+          <div class="action-bar">
+            <button id="btn-save-channels" type="button" class="btn btn-primary btn-compact">Save</button>
+            <button id="btn-test-telegram" type="button" class="btn btn-secondary btn-compact">
+              Send test
+            </button>
           </div>
           <div id="channels-status" class="inline-status"></div>
+
+          <details class="disclosure card-disclosure">
+            <summary>
+              <span>Advanced</span>
+              <svg class="disclosure-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3.5L10.5 8L6 12.5" />
+              </svg>
+            </summary>
+            <div class="disclosure-body">
+              <div class="fields-stack" style="margin-top: 0;">
+                <div class="field">
+                  <label for="tg-api-base">Telegram API Base URL override</label>
+                  <input id="tg-api-base" type="url" placeholder="https://api.telegram.org" />
+                </div>
+
+                <div class="section-divider" style="margin: 4px 0;"></div>
+
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-row-title">Secondary alert (Slack or ntfy.sh)</div>
+                    <div class="setting-row-desc">Send a one-way notification alongside Telegram.</div>
+                  </div>
+                  <label class="switch-control" aria-label="Enable secondary webhook alert">
+                    <input id="wh-enabled" type="checkbox" />
+                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <label for="wh-provider">Provider</label>
+                  <select id="wh-provider">
+                    <option value="slack">Slack Incoming Webhook</option>
+                    <option value="ntfy">ntfy.sh Topic URL</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="wh-url">Webhook URL</label>
+                  <input id="wh-url" type="url" placeholder="https://ntfy.sh/your-private-topic" />
+                  <div class="field-hint field-hint-warn">
+                    ntfy.sh topics are public by default — use a long random topic name or a private server.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
         </section>
-      </div>
 
-      <!-- Rules & Scope Card -->
-      <section class="card" style="margin-bottom: 18px;">
-        <div class="card-header">
-          <h2 class="card-title">3. Protection Scope &amp; Deterministic Rules</h2>
-          <button id="btn-toggle-all-sites" type="button" class="btn btn-secondary">
-            Grant All-Sites Protection (&lt;all_urls&gt;)
-          </button>
-        </div>
-        <p class="card-desc">
-          Aligned with <span class="mono">default-rules.v1.json</span>. Editorial paths (<span class="mono">/blog/</span>,
-          <span class="mono">/docs/</span>) and query parameters never trigger generic checkout rules.
+        <!-- What to block -->
+        <section class="settings-card">
+          <div class="settings-card-head">
+            <h2 class="settings-card-title">What to block</h2>
+          </div>
+
+          <div class="toggle-grid">
+            <label class="toggle-item">
+              <input id="cat-payment-url" type="checkbox" />
+              <span>Payments &amp; billing</span>
+            </label>
+            <label class="toggle-item">
+              <input id="cat-payment-form" type="checkbox" />
+              <span>Card numbers</span>
+            </label>
+            <label class="toggle-item">
+              <input id="cat-destructive-action" type="checkbox" />
+              <span>Deleting data or accounts</span>
+            </label>
+            <label class="toggle-item">
+              <input id="auto-activate" type="checkbox" />
+              <span>Auto-protect AI tabs</span>
+            </label>
+          </div>
+
+          <div class="section-divider"></div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-row-title">All websites</div>
+              <div id="all-sites-sub" class="setting-row-desc">
+                Currently protecting popular checkout &amp; billing sites
+              </div>
+            </div>
+            <button id="btn-toggle-all-sites" type="button" class="btn btn-secondary btn-compact">
+              Enable
+            </button>
+          </div>
+
+          <details class="disclosure card-disclosure">
+            <summary>
+              <span>Custom sites &amp; keywords</span>
+              <svg class="disclosure-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3.5L10.5 8L6 12.5" />
+              </svg>
+            </summary>
+            <div class="disclosure-body">
+              <div class="custom-lists-grid">
+                <div class="field">
+                  <label for="policy-allowlist">Always allow sites (one per line)</label>
+                  <textarea id="policy-allowlist" placeholder="staging.example.com"></textarea>
+                </div>
+                <div class="field">
+                  <label for="policy-blocklist">Always block sites (one per line)</label>
+                  <textarea id="policy-blocklist" placeholder="billing.vendor.example"></textarea>
+                </div>
+                <div class="field">
+                  <label for="policy-keywords">Custom block words (one per line)</label>
+                  <textarea id="policy-keywords" placeholder="Wire Transfer"></textarea>
+                </div>
+              </div>
+              <div class="action-bar">
+                <button id="btn-save-rules" type="button" class="btn btn-primary btn-compact">Save</button>
+              </div>
+            </div>
+          </details>
+          <div id="rules-status" class="inline-status"></div>
+        </section>
+
+        <!-- Activity -->
+        <section class="settings-card">
+          <div class="activity-toolbar">
+            <h2 class="settings-card-title">Activity</h2>
+            <div class="activity-controls">
+              <select id="audit-filter" class="compact-select" aria-label="Filter activity">
+                <option value="all">All</option>
+                <option value="blocked">Blocked</option>
+                <option value="approved">Approved</option>
+                <option value="replayed-rejected">Replay blocked</option>
+                <option value="expired">Expired</option>
+              </select>
+              <button id="btn-export-audit" type="button" class="btn btn-secondary btn-compact">
+                Export
+              </button>
+              <button id="btn-clear-audit" type="button" class="btn btn-ghost-danger btn-compact">
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div class="audit-table-wrap">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Site</th>
+                  <th>Action</th>
+                  <th>Result</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody">
+                <tr>
+                  <td colspan="4" class="table-empty">Loading…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <div class="options-threat-foot">
+        <p class="threat-summary-line">
+          Protects against prompt injection and accidental clicks. Doesn't stop local malware with
+          full browser debug access.
         </p>
-
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 16px; margin-bottom: 14px;">
-          <label class="check-row"><input id="cat-payment-url" type="checkbox" /> Payment &amp; Billing URLs</label>
-          <label class="check-row"><input id="cat-payment-form" type="checkbox" /> Payment Card Forms &amp; Luhn PAN</label>
-          <label class="check-row"><input id="cat-payment-action" type="checkbox" /> Payment / Order Buttons</label>
-          <label class="check-row"><input id="cat-destructive-action" type="checkbox" /> Destructive Repo / Cloud / DNS / Send</label>
-          <label class="check-row"><input id="auto-activate" type="checkbox" /> Auto-Arm when webdriver detected</label>
-        </div>
-
-        <div class="options-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 0;">
-          <div class="field">
-            <label for="policy-allowlist">Allowlist Domains (one per line)</label>
-            <textarea id="policy-allowlist" placeholder="staging.example.com"></textarea>
+        <details class="disclosure threat-disclosure">
+          <summary>
+            <span>What Agent2FA protects against</span>
+            <svg class="disclosure-chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6 3.5L10.5 8L6 12.5" />
+            </svg>
+          </summary>
+          <div class="disclosure-body">
+            <p class="threat-full-copy">
+              Agent2FA strongly defends against indirect prompt injection, agent hallucinations and
+              misclicks, and silent checkout submissions (<span class="mono-detail">fetch</span> /
+              <span class="mono-detail">form.submit()</span>) using Chrome MV3 network-layer DNR
+              rules, isolated-world interception, and single-use 60-second out-of-band verification.
+              It does <em>not</em> defend against malicious local software with unrestricted raw CDP
+              or OS keyboard/mouse control that actively uninstalls or disables Chrome extensions.
+              Pair with a dedicated agent Chrome profile and disabled card autofill for
+              defense-in-depth.
+            </p>
           </div>
-          <div class="field">
-            <label for="policy-blocklist">Custom Blocked Domains (one per line)</label>
-            <textarea id="policy-blocklist" placeholder="billing.vendor.example"></textarea>
-          </div>
-          <div class="field">
-            <label for="policy-keywords">Custom Blocked Action Keywords</label>
-            <textarea id="policy-keywords" placeholder="Wire Transfer"></textarea>
-          </div>
-        </div>
+        </details>
 
-        <div class="btn-row">
-          <button id="btn-save-rules" type="button" class="btn btn-primary">Save Rules &amp; Sync DNR</button>
-        </div>
-        <div id="rules-status" class="inline-status"></div>
-      </section>
-
-      <!-- Audit Log Card -->
-      <section class="card">
-        <div class="audit-toolbar">
-          <h2 class="card-title" style="margin: 0;">4. Local Sanitized Audit Log</h2>
-          <div style="display: flex; gap: 8px; align-items: center;">
-            <select id="audit-filter" style="padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border-strong);">
-              <option value="all">All Decisions</option>
-              <option value="blocked">Blocked</option>
-              <option value="approved">Approved</option>
-              <option value="denied">Denied</option>
-              <option value="replayed-rejected">Replay Rejected</option>
-              <option value="expired">Expired</option>
-            </select>
-            <button id="btn-export-audit" type="button" class="btn btn-secondary">Export JSON</button>
-            <button id="btn-clear-audit" type="button" class="btn btn-danger">Clear</button>
-          </div>
-        </div>
-
-        <div class="audit-table-wrap">
-          <table class="audit-table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Host</th>
-                <th>Category</th>
-                <th>Action</th>
-                <th>Channel</th>
-                <th>Decision</th>
-              </tr>
-            </thead>
-            <tbody id="audit-tbody">
-              <tr>
-                <td colspan="6" class="table-empty">Loading…</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Honest Threat Model -->
-      <section class="threat-box">
-        <strong>Honest Threat Model:</strong> Agent2FA strongly defends against indirect prompt injection,
-        agent hallucinations/misclicks, and silent checkout submissions (<span class="mono">fetch</span> /
-        <span class="mono">form.submit()</span>) using MV3 network-layer DNR rules, isolated-world interception,
-        and single-use 60s out-of-band verification. It does <em>not</em> defend against malicious local software
-        with unrestricted raw CDP or OS keyboard/mouse control that actively uninstalls or disables Chrome extensions.
-        Pair with a dedicated agent Chrome profile and disabled card autofill for defense-in-depth.
-      </section>
-
-      <footer class="options-footer">
-        Built by <a href="https://stometa.dev" target="_blank" rel="noopener noreferrer">Stometa (stometa.dev)</a> · MIT License
-      </footer>
+        <footer class="options-footer">
+          Built by <a href="https://stometa.dev" target="_blank" rel="noopener noreferrer">Stometa (stometa.dev)</a> · MIT License
+        </footer>
+      </div>
     </div>
     <script type="module" src="options.js"></script>
   </body>

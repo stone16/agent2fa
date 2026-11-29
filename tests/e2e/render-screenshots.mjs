@@ -1,21 +1,283 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  createPageSession,
-  evalInSession,
-  launchIsolatedChromeWithExtension,
-  waitFor,
-} from './harness.mjs';
+import { CdpClient, createPageSession, evalInSession, waitFor } from './harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
 const prodDistDir = path.join(repoRoot, 'packages/extension/dist');
-const outDir =
-  process.env.AGENT2FA_SCREENSHOT_DIR ||
-  '/Volumes/homes/studio-data/agents/research/2026-11-28-agent-browser-firewall/screenshots-m1';
+const outDir = process.env.AGENT2FA_SCREENSHOT_DIR || '/tmp/agent2fa-m1-ui-v2';
+const beforeDir = process.env.AGENT2FA_BEFORE_DIR || '/tmp/agent2fa-m1-screenshots';
 
-async function capturePage(cdp, url, outPath, { width, height, fullPage = false }) {
+const HEADLESS_SHELL_BIN =
+  process.env.AGENT2FA_HEADLESS_SHELL ||
+  '/Users/stometa/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+};
+
+function startStaticServer(roots) {
+  const server = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    const pathname = decodeURIComponent(reqUrl.pathname);
+
+    if (pathname === '/__before-after.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(buildComparisonHtml());
+      return;
+    }
+
+    for (const { prefix, dir } of roots) {
+      if (pathname.startsWith(prefix)) {
+        const rel = pathname.slice(prefix.length).replace(/^\/+/, '');
+        const full = path.resolve(dir, rel);
+        if (!full.startsWith(path.resolve(dir))) {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          const ext = path.extname(full).toLowerCase();
+          res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+          fs.createReadStream(full).pipe(res);
+          return;
+        }
+      }
+    }
+
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise((r) => server.close(() => r())),
+      });
+    });
+  });
+}
+
+function buildComparisonHtml() {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Agent2FA — Before (v1) vs After (v2)</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 40px 44px 52px;
+        background: #f2f3f5;
+        color: #111317;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      header {
+        margin-bottom: 36px;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        border-bottom: 1px solid #dcdfe4;
+        padding-bottom: 16px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+      .subtitle {
+        font-size: 14px;
+        color: #5b616e;
+      }
+      .pair {
+        margin-bottom: 44px;
+      }
+      .pair:last-child {
+        margin-bottom: 0;
+      }
+      .pair-title {
+        margin: 0 0 14px;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: #111317;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 28px;
+        align-items: start;
+      }
+      .panel {
+        background: #ffffff;
+        border: 1px solid #e1e4e8;
+        border-radius: 14px;
+        padding: 16px;
+      }
+      .panel-label {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #5b616e;
+        margin-bottom: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .panel-label.after {
+        color: #0d6e5b;
+      }
+      .img-stage {
+        background: #f7f7f8;
+        border: 1px solid #eceef1;
+        border-radius: 10px;
+        padding: 16px;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+      }
+      .img-stage img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(17, 24, 39, 0.08);
+      }
+      .img-stage.popup-stage img {
+        max-width: 360px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Agent2FA UI Redesign — Human Minimal (v2)</h1>
+      <span class="subtitle">Before (v1) vs After (v2) · 2x Retina</span>
+    </header>
+
+    <section class="pair">
+      <h2 class="pair-title">1. Approval Sheet (approve.html)</h2>
+      <div class="grid">
+        <div class="panel">
+          <div class="panel-label">Before (v1)</div>
+          <div class="img-stage"><img src="/before/approve.png" alt="Approve v1" /></div>
+        </div>
+        <div class="panel">
+          <div class="panel-label after">After (v2)</div>
+          <div class="img-stage"><img src="/after/approve.png" alt="Approve v2" /></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pair">
+      <h2 class="pair-title">2. Toolbar Popover (popup.html)</h2>
+      <div class="grid">
+        <div class="panel">
+          <div class="panel-label">Before (v1)</div>
+          <div class="img-stage popup-stage"><img src="/before/popup.png" alt="Popup v1" /></div>
+        </div>
+        <div class="panel">
+          <div class="panel-label after">After (v2)</div>
+          <div class="img-stage popup-stage"><img src="/after/popup.png" alt="Popup v2" /></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pair">
+      <h2 class="pair-title">3. Settings Page (options.html)</h2>
+      <div class="grid">
+        <div class="panel">
+          <div class="panel-label">Before (v1)</div>
+          <div class="img-stage"><img src="/before/options.png" alt="Options v1" /></div>
+        </div>
+        <div class="panel">
+          <div class="panel-label after">After (v2)</div>
+          <div class="img-stage"><img src="/after/options.png" alt="Options v2" /></div>
+        </div>
+      </div>
+    </section>
+  </body>
+</html>`;
+}
+
+async function launchHeadlessShell() {
+  if (!fs.existsSync(HEADLESS_SHELL_BIN)) {
+    throw new Error(`chrome-headless-shell not found at ${HEADLESS_SHELL_BIN}`);
+  }
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent2fa-headless-shell-'));
+  const args = [
+    `--user-data-dir=${userDataDir}`,
+    '--remote-debugging-port=0',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-gpu',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--hide-scrollbars',
+    'about:blank',
+  ];
+
+  const proc = spawn(HEADLESS_SHELL_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderrBuf = '';
+
+  const wsUrl = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`chrome-headless-shell did not emit DevTools URL.\nStderr:\n${stderrBuf}`));
+    }, 20_000);
+
+    proc.stderr.on('data', (chunk) => {
+      stderrBuf += chunk.toString('utf8');
+      const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[^\s]+)/.exec(stderrBuf);
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
+    });
+
+    proc.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`chrome-headless-shell exited prematurely (${code}).\nStderr:\n${stderrBuf}`));
+    });
+  });
+
+  const cdp = await CdpClient.connect(wsUrl);
+  let closed = false;
+
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    try {
+      await cdp.send('Browser.close');
+    } catch {
+      // ignore
+    }
+    cdp.close();
+    if (!proc.killed) {
+      proc.kill('SIGTERM');
+      await new Promise((r) => setTimeout(r, 250));
+      if (proc.exitCode === null) proc.kill('SIGKILL');
+    }
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  };
+
+  return { cdp, close };
+}
+
+async function capturePage(cdp, url, outPath, { width, height, fullPage = true, deviceScaleFactor = 2 }) {
   const { targetId, sessionId } = await createPageSession(cdp, 'about:blank');
   try {
     await cdp.send(
@@ -23,18 +285,22 @@ async function capturePage(cdp, url, outPath, { width, height, fullPage = false 
       {
         width,
         height,
-        deviceScaleFactor: 2,
+        deviceScaleFactor,
         mobile: false,
       },
       sessionId
     );
     await cdp.send('Page.navigate', { url }, sessionId);
     await waitFor(
-      () => evalInSession(cdp, sessionId, 'document.readyState === "complete"'),
+      () =>
+        evalInSession(
+          cdp,
+          sessionId,
+          `document.readyState === "complete" && Array.from(document.images).every((img) => img.complete && img.naturalWidth > 0)`
+        ),
       { label: `loaded ${url}` }
     );
-    // Allow preview JS & fonts/layout to settle
-    await new Promise((r) => setTimeout(r, 350));
+    await new Promise((r) => setTimeout(r, 250));
 
     let clipHeight = height;
     if (fullPage) {
@@ -49,7 +315,7 @@ async function capturePage(cdp, url, outPath, { width, height, fullPage = false 
         {
           width,
           height: clipHeight,
-          deviceScaleFactor: 2,
+          deviceScaleFactor,
           mobile: false,
         },
         sessionId
@@ -66,7 +332,7 @@ async function capturePage(cdp, url, outPath, { width, height, fullPage = false 
       sessionId
     );
     fs.writeFileSync(outPath, Buffer.from(data, 'base64'));
-    console.log(`[screenshots] Saved ${outPath} (${width}x${clipHeight} @2x)`);
+    console.log(`[screenshots] Saved ${outPath} (${width}x${clipHeight} @${deviceScaleFactor}x)`);
   } finally {
     await cdp.send('Target.closeTarget', { targetId });
   }
@@ -74,29 +340,51 @@ async function capturePage(cdp, url, outPath, { width, height, fullPage = false 
 
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
-  const chrome = await launchIsolatedChromeWithExtension(prodDistDir);
+  const server = await startStaticServer([
+    { prefix: '/dist/', dir: prodDistDir },
+    { prefix: '/before/', dir: beforeDir },
+    { prefix: '/after/', dir: outDir },
+  ]);
+  const shell = await launchHeadlessShell();
+
   try {
-    const { cdp, extensionId } = chrome;
+    const { cdp } = shell;
     await capturePage(
       cdp,
-      `chrome-extension://${extensionId}/approve.html?preview=1`,
+      `${server.baseUrl}/dist/approve.html?preview=1`,
       path.join(outDir, 'approve.png'),
-      { width: 760, height: 760, fullPage: true }
+      { width: 580, height: 620, fullPage: true }
     );
     await capturePage(
       cdp,
-      `chrome-extension://${extensionId}/popup.html?preview=1`,
+      `${server.baseUrl}/dist/popup.html?preview=1`,
       path.join(outDir, 'popup.png'),
-      { width: 360, height: 610, fullPage: true }
+      { width: 360, height: 420, fullPage: true }
     );
     await capturePage(
       cdp,
-      `chrome-extension://${extensionId}/options.html?preview=1`,
+      `${server.baseUrl}/dist/options.html?preview=1`,
       path.join(outDir, 'options.png'),
-      { width: 1120, height: 1100, fullPage: true }
+      { width: 820, height: 960, fullPage: true }
     );
+
+    if (
+      fs.existsSync(path.join(beforeDir, 'approve.png')) &&
+      fs.existsSync(path.join(beforeDir, 'popup.png')) &&
+      fs.existsSync(path.join(beforeDir, 'options.png'))
+    ) {
+      await capturePage(
+        cdp,
+        `${server.baseUrl}/__before-after.html`,
+        path.join(outDir, 'before-after.png'),
+        { width: 1440, height: 1200, fullPage: true, deviceScaleFactor: 2 }
+      );
+    } else {
+      console.warn(`[screenshots] Skipping before-after.png: missing baseline PNGs in ${beforeDir}`);
+    }
   } finally {
-    await chrome.close();
+    await shell.close();
+    await server.close();
   }
 }
 

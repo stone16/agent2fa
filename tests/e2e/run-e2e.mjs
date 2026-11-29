@@ -364,7 +364,7 @@ async function runAllE2E() {
         { label: 'approve.html populated payload' }
       );
       assert.equal(payloadView.host, 'localhost');
-      assert.equal(payloadView.cat, 'PAYMENT_URL');
+      assert.equal(payloadView.cat, 'payment_url');
       assert.equal(payloadView.urlText, `${fixture.baseUrl}/checkout`, 'Query string and secret must be stripped cleanly');
       assert.equal(fixture.state.checkoutHits, 0);
       await cdp.send('Target.closeTarget', { targetId: navTab.targetId });
@@ -409,7 +409,7 @@ async function runAllE2E() {
             ),
           { label: 'iframe frame-bust evaluated' }
         );
-        assert.match(frameState.badge, /FRAMING BLOCKED/);
+        assert.match(frameState.badge, /Framing blocked/i);
         assert.equal(frameState.approveDisabled, true);
         assert.equal(frameState.denyDisabled, true);
       }
@@ -464,7 +464,7 @@ async function runAllE2E() {
       await waitFor(
         async () => {
           const text = await evalInSession(cdp, approve4Session, 'document.getElementById("btn-approve")?.textContent');
-          return text && text.includes('Verify with Touch ID');
+          return text && text.includes('Approve with Touch ID');
         },
         { label: 'WebAuthn passkey enrolled' }
       );
@@ -474,7 +474,7 @@ async function runAllE2E() {
       await waitFor(
         async () => {
           const status = await evalInSession(cdp, approve4Session, 'document.getElementById("status-badge")?.textContent');
-          return status && status.includes('APPROVED ONCE');
+          return status && status.includes('Approved once');
         },
         { label: 'WebAuthn assertion verified & approved' }
       );
@@ -602,7 +602,7 @@ async function runAllE2E() {
       await waitFor(
         async () => {
           const status = await evalInSession(cdp, tgApproveSession, 'document.getElementById("status-badge")?.textContent');
-          return status && status.includes('APPROVED ONCE') && status.includes('TELEGRAM');
+          return status && status.includes('Approved once') && status.includes('Telegram');
         },
         { label: 'approve.html live-updated via Telegram approve callback' }
       );
@@ -632,7 +632,7 @@ async function runAllE2E() {
       await waitFor(
         async () => {
           const status = await evalInSession(cdp, tgDenySession, 'document.getElementById("status-badge")?.textContent');
-          return status && status.includes('DENIED BY OWNER');
+          return status && status.includes('Blocked');
         },
         { label: 'approve.html live-updated via Telegram deny callback' }
       );

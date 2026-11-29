@@ -3,92 +3,87 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agent2FA — Out-of-Band Approval Required</title>
+    <title>Agent2FA — Approve Action</title>
     <link rel="stylesheet" href="styles/ui.css" />
   </head>
   <body class="approve-page">
     <main class="approve-shell">
-      <header class="approve-header">
-        <div class="brand-lockup">
-          <img src="icons/icon-48.png" alt="Agent2FA Shield" />
-          <div>
-            <div class="brand-kicker">AGENT2FA · OUT-OF-BAND GATE</div>
-            <div class="brand-title">Human Verification Required</div>
-          </div>
+      <header class="approve-topbar">
+        <div class="approve-brand">
+          <img src="icons/icon-32.png" alt="Agent2FA" />
+          <span>Agent2FA</span>
         </div>
-        <div class="countdown-box">
-          <span class="countdown-label">Request Expires</span>
-          <span id="countdown-value" class="countdown-value">120s</span>
-        </div>
+        <span id="countdown-value" class="approve-timer tabular">2:00 left</span>
       </header>
 
-      <section class="approve-body">
-        <div class="approve-status-row">
-          <span id="status-badge" class="status-pill status-pending">OUT-OF-BAND APPROVAL REQUIRED</span>
-          <span class="req-id-tag">REQ <span id="payload-reqid" class="mono">—</span></span>
+      <section class="approve-hero">
+        <h1 id="prompt-title" class="approve-prompt">An AI tried to pay</h1>
+        <div id="amount-row" hidden>
+          <div id="payload-amount" class="approve-amount">—</div>
+        </div>
+        <div id="hero-action" class="approve-action-hero" hidden>—</div>
+        <div id="payload-host" class="approve-host">—</div>
+        <div id="status-badge" class="approve-status-inline" hidden></div>
+      </section>
+
+      <div id="feedback-box" class="feedback-box tone-info" hidden></div>
+
+      <div class="approve-actions">
+        <button id="btn-approve" type="button" class="btn btn-primary btn-lg btn-full">
+          Approve with Touch ID
+        </button>
+
+        <div id="proceed-wrap" hidden>
+          <a id="btn-proceed" href="#" class="btn btn-secondary btn-lg btn-full">
+            Continue to site
+          </a>
         </div>
 
-        <div class="payload-card">
-          <div class="payload-hero">
-            <div id="payload-host" class="payload-host">—</div>
-            <span id="payload-category" class="category-pill cat-payment_action">PAYMENT_ACTION</span>
-          </div>
+        <button id="btn-deny" type="button" class="btn btn-danger btn-lg btn-full">
+          Block
+        </button>
+      </div>
 
-          <div id="amount-row" class="amount-highlight" hidden>
-            <span class="amount-label">Detected Amount</span>
-            <span id="payload-amount" class="amount-value">—</span>
-          </div>
+      <div class="approve-meta-foot">
+        <div id="telegram-status" class="approve-channel-line">
+          <span id="channel-dot" class="status-dot dot-ok" hidden></span>
+          <span id="channel-line-text">Allows once for 60s</span>
+        </div>
+        <label id="qr-toggle-wrap" class="qr-link-toggle" data-active="false">
+          <input id="toggle-external-qr" type="checkbox" class="sr-only" />
+          <span id="qr-toggle-label">Use phone passkey (QR)</span>
+        </label>
+      </div>
 
-          <dl class="payload-grid">
-            <dt>Target Action</dt>
+      <details class="disclosure approve-details">
+        <summary>
+          <span>Details</span>
+          <svg class="disclosure-chevron" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M6 3.5L10.5 8L6 12.5" />
+          </svg>
+        </summary>
+        <div class="disclosure-body">
+          <dl class="details-list">
+            <dt>Button</dt>
             <dd id="payload-action">—</dd>
 
-            <dt>Sanitized URL</dt>
-            <dd id="payload-url" class="mono">—</dd>
+            <dt>URL</dt>
+            <dd id="payload-url" class="mono-detail">—</dd>
 
-            <dt>Matched Rule</dt>
-            <dd id="payload-rule" class="mono">—</dd>
+            <dt>Category</dt>
+            <dd id="payload-category" class="mono-detail">—</dd>
 
-            <dt>Timestamp</dt>
-            <dd id="payload-time" class="mono">—</dd>
+            <dt>Rule</dt>
+            <dd id="payload-rule" class="mono-detail">—</dd>
+
+            <dt>Time</dt>
+            <dd id="payload-time" class="mono-detail">—</dd>
+
+            <dt>Request ID</dt>
+            <dd id="payload-reqid" class="mono-detail">—</dd>
           </dl>
         </div>
-
-        <div id="telegram-status" class="telegram-banner" hidden>
-          Sent to Telegram · Waiting for phone tap…
-        </div>
-
-        <div id="feedback-box" class="feedback-box tone-info" hidden></div>
-
-        <div class="approve-actions">
-          <button id="btn-approve" type="button" class="btn btn-primary btn-lg btn-full">
-            Verify with Touch ID / Passkey (Approve Once · 60s)
-          </button>
-
-          <div id="proceed-wrap" hidden>
-            <a id="btn-proceed" href="#" class="btn btn-secondary btn-lg btn-full">
-              Continue to Approved Destination (Single-Use · 60s)
-            </a>
-          </div>
-
-          <button id="btn-deny" type="button" class="btn btn-danger btn-lg btn-full">
-            Deny &amp; Keep Blocked
-          </button>
-
-          <div class="qr-toggle-row">
-            <label>
-              <input id="toggle-external-qr" type="checkbox" />
-              Use Phone / External Passkey (QR) instead of local Touch ID
-            </label>
-            <span id="enroll-hint" hidden>First-time setup</span>
-          </div>
-        </div>
-
-        <p class="micro-note">
-          Approved once for this exact host &amp; action (60s single-use TTL). Local Passkey verifies
-          hardware/OS UV; Telegram approves out-of-band on your phone.
-        </p>
-      </section>
+      </details>
     </main>
     <script type="module" src="approve.js"></script>
   </body>

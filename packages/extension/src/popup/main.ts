@@ -22,80 +22,105 @@ interface StateSnapshot {
   protectedHostsCount: number;
 }
 
+function summarizeDecision(decision: AuditEntry['decision']): { label: string; dotClass: string } {
+  if (decision === 'approved') {
+    return { label: 'Approved', dotClass: 'dot-ok' };
+  }
+  if (decision === 'expired') {
+    return { label: 'Expired', dotClass: 'dot-muted' };
+  }
+  return { label: 'Blocked', dotClass: 'dot-danger' };
+}
+
+function summarizeAction(entry: AuditEntry): string {
+  if (entry.amount) return entry.amount;
+  return entry.actionText || 'Sensitive action';
+}
+
 function render(state: StateSnapshot): void {
   const armed = state.settings.agentMode;
   const toggleBtn = $('agent-mode-toggle') as HTMLButtonElement;
   toggleBtn.dataset.armed = String(armed);
   toggleBtn.setAttribute('aria-pressed', String(armed));
-  $('mode-label').textContent = armed ? 'ARMED' : 'PAUSED';
+  $('switch-state-text').textContent = armed ? 'On' : 'Paused';
+
+  $('mode-label').textContent = armed ? 'Protection is on' : 'Protection is paused';
   $('mode-sublabel').textContent = armed
-    ? 'DNR network hard-block + isolated DOM interception active'
-    : 'Protection paused — agents can click freely';
+    ? 'Pauses before AI pays, enters a card, or deletes.'
+    : 'Paused. AI actions will run without asking.';
 
   const autoBanner = $('automation-banner');
   if (state.automationSignals.length > 0) {
     autoBanner.hidden = false;
     const latest = state.automationSignals[state.automationSignals.length - 1]!;
-    autoBanner.textContent = `Automation detected (${latest.markers.join(', ')}) on ${latest.host || 'active tab'}`;
+    $('automation-text').textContent = `AI browser session detected on ${latest.host || 'this tab'}`;
   } else {
     autoBanner.hidden = true;
   }
 
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  const blockedToday = state.auditLog.filter(
-    (e) => e.ts >= todayStart.getTime() && (e.decision === 'blocked' || e.decision === 'replayed-rejected')
-  ).length;
-
-  $('stat-domains').textContent = state.hasAllSites ? 'ALL SITES' : `${state.protectedHostsCount}+`;
-  $('stat-blocked').textContent = String(blockedToday);
-  $('stat-passkey').textContent = state.webauthn ? 'Enrolled' : 'Not set';
-  $('stat-telegram').textContent =
-    state.settings.telegram.enabled && state.settings.telegram.hasBotToken ? 'Active' : 'Off';
-
+  const scopeSub = $('scope-sublabel');
   const allSitesBtn = $('btn-all-sites') as HTMLButtonElement;
   if (state.hasAllSites) {
-    allSitesBtn.textContent = 'All-Sites Protection Enabled';
+    scopeSub.textContent = 'Protecting every website you visit';
+    allSitesBtn.textContent = 'Active';
     allSitesBtn.disabled = true;
-    allSitesBtn.className = 'btn btn-subtle btn-full';
+    allSitesBtn.className = 'popup-scope-active';
   } else {
-    allSitesBtn.textContent = 'Enable All-Sites Protection (1-Click)';
+    scopeSub.textContent = 'Protecting checkout & billing sites';
+    allSitesBtn.textContent = 'Enable';
     allSitesBtn.disabled = false;
-    allSitesBtn.className = 'btn btn-secondary btn-full';
+    allSitesBtn.className = 'btn btn-secondary btn-compact';
+  }
+
+  const tgReady = Boolean(state.settings.telegram.enabled && state.settings.telegram.hasBotToken);
+  const channelParts: string[] = [];
+  if (state.webauthn) channelParts.push('Touch ID ready');
+  if (tgReady) channelParts.push('Telegram connected');
+
+  const channelsDot = $('channels-dot');
+  const channelsSummary = $('channels-summary');
+  if (channelParts.length > 0) {
+    channelsDot.className = 'status-dot dot-ok';
+    channelsSummary.textContent = channelParts.join(' · ');
+  } else {
+    channelsDot.className = 'status-dot dot-muted';
+    channelsSummary.textContent = 'Set up Touch ID or Telegram in Settings';
   }
 
   const list = $('recent-audit');
   list.innerHTML = '';
-  const recent = state.auditLog.slice(-5).reverse();
+  const recent = state.auditLog.slice(-3).reverse();
   if (recent.length === 0) {
     const empty = document.createElement('li');
-    empty.className = 'audit-empty';
-    empty.textContent = 'No guarded events recorded yet.';
+    empty.className = 'activity-empty';
+    empty.textContent = 'No recent activity yet.';
     list.appendChild(empty);
   } else {
     for (const entry of recent) {
       const li = document.createElement('li');
-      li.className = 'audit-row';
+      li.className = 'activity-row';
 
       const left = document.createElement('div');
-      left.className = 'audit-meta';
-      const title = document.createElement('div');
-      title.className = 'audit-host';
-      title.textContent = entry.host || 'page';
-      const sub = document.createElement('div');
-      sub.className = 'audit-action';
-      sub.textContent =
-        entry.amount && !entry.actionText.includes(entry.amount)
-          ? `${entry.actionText} · ${entry.amount}`
-          : entry.actionText;
-      left.append(title, sub);
+      left.className = 'activity-left';
+      const site = document.createElement('div');
+      site.className = 'activity-site';
+      site.textContent = entry.host || 'Page';
+      const detail = document.createElement('div');
+      detail.className = 'activity-detail';
+      detail.textContent = summarizeAction(entry);
+      left.append(site, detail);
 
-      const pill = document.createElement('span');
-      pill.className = `decision-pill dec-${entry.decision}`;
-      pill.textContent =
-        entry.decision === 'replayed-rejected' ? 'REPLAY DENIED' : entry.decision.toUpperCase();
+      const { label, dotClass } = summarizeDecision(entry.decision);
+      const right = document.createElement('div');
+      right.className = 'activity-result';
+      const dot = document.createElement('span');
+      dot.className = `status-dot ${dotClass}`;
+      dot.setAttribute('aria-hidden', 'true');
+      const text = document.createElement('span');
+      text.textContent = label;
+      right.append(dot, text);
 
-      li.append(left, pill);
+      li.append(left, right);
       list.appendChild(li);
     }
   }
@@ -166,7 +191,7 @@ async function refresh(): Promise<void> {
           host: 'github.com',
           category: 'destructive_action',
           ruleId: 'danger.action.delete_repo',
-          actionText: 'Delete this repository',
+          actionText: 'Delete repository',
           sanitizedUrl: 'https://github.com/stone16/agent2fa/settings',
           channel: 'auto-deny',
           decision: 'blocked',

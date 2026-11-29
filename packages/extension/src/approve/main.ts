@@ -1,5 +1,10 @@
 import { sanitizeUrl } from '@agent2fa/rules';
-import type { ApprovalRequest, RedactedExtensionSettings, WebAuthnCredentialRecord } from '../shared/types.js';
+import type {
+  ApprovalChannel,
+  ApprovalRequest,
+  RedactedExtensionSettings,
+  WebAuthnCredentialRecord,
+} from '../shared/types.js';
 import { base64UrlToBytes, bytesToBase64Url } from '../shared/webauthn.js';
 
 const params = new URLSearchParams(location.search);
@@ -26,10 +31,50 @@ function $(id: string): HTMLElement {
   return el;
 }
 
-function setBanner(kind: 'pending' | 'approved' | 'denied' | 'expired', text: string): void {
-  const badge = $('status-badge');
-  badge.className = `status-pill status-${kind}`;
-  badge.textContent = text;
+function promptForCategory(category: ApprovalRequest['category']): string {
+  switch (category) {
+    case 'payment_form':
+      return 'An AI entered card details';
+    case 'destructive_action':
+      return 'An AI tried to delete something';
+    case 'payment_url':
+    case 'payment_action':
+    default:
+      return 'An AI tried to pay';
+  }
+}
+
+function channelDisplayName(channel?: ApprovalChannel): string {
+  if (channel === 'telegram') return 'Telegram';
+  if (channel === 'webauthn') return 'Touch ID';
+  return 'verification';
+}
+
+function setStatusLine(
+  kind: 'pending' | 'approved' | 'denied' | 'expired' | 'framed',
+  text: string,
+  channel?: ApprovalChannel
+): void {
+  const el = $('status-badge');
+  el.dataset.status = kind;
+  if (channel) el.dataset.channel = channel;
+  else delete el.dataset.channel;
+
+  if (kind === 'pending') {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+
+  el.hidden = false;
+  el.className = `approve-status-inline status-${kind === 'framed' ? 'denied' : kind}`;
+  el.textContent = '';
+  const dot = document.createElement('span');
+  dot.className = `status-dot ${kind === 'approved' ? 'dot-ok' : 'dot-danger'}`;
+  dot.setAttribute('aria-hidden', 'true');
+  const label = document.createElement('span');
+  label.textContent = text;
+  el.append(dot, label);
 }
 
 function setFeedback(text: string, tone: 'info' | 'success' | 'error' = 'info'): void {
@@ -45,11 +90,31 @@ function formatUtcTimestamp(ts: number): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 }
 
+function formatRemainingTime(sec: number): string {
+  if (sec >= 60) {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${mins}:${String(rem).padStart(2, '0')} left`;
+  }
+  return `${sec}s left`;
+}
+
+function setChannelStatusLine(telegramActive: boolean): void {
+  const dot = $('channel-dot');
+  const text = $('channel-line-text');
+  if (telegramActive) {
+    dot.hidden = false;
+    text.textContent = 'Also sent to Telegram · allows once for 60s';
+  } else {
+    dot.hidden = true;
+    text.textContent = 'Allows once for 60s';
+  }
+}
+
 function renderRequest(req: ApprovalRequest): void {
   currentRequest = req;
-  $('payload-host').textContent = req.host || '(unknown host)';
-  $('payload-category').textContent = req.category.toUpperCase();
-  $('payload-category').className = `category-pill cat-${req.category}`;
+  $('payload-host').textContent = req.host || 'Unknown site';
+  $('payload-category').textContent = req.category;
   $('payload-action').textContent = req.actionText;
   $('payload-url').textContent = sanitizeUrl(req.sanitizedUrl);
   $('payload-rule').textContent = req.ruleId;
@@ -57,25 +122,36 @@ function renderRequest(req: ApprovalRequest): void {
   $('payload-reqid').textContent = req.requestId.slice(0, 16);
 
   const amountRow = $('amount-row');
+  const heroAction = $('hero-action');
   if (req.amount) {
     amountRow.hidden = false;
+    heroAction.hidden = true;
     $('payload-amount').textContent = req.amount;
   } else {
     amountRow.hidden = true;
+    heroAction.hidden = false;
+    heroAction.textContent = req.actionText || 'Sensitive action';
   }
 
+  const promptEl = $('prompt-title');
   const approveBtn = $('btn-approve') as HTMLButtonElement;
   const denyBtn = $('btn-deny') as HTMLButtonElement;
   const proceedWrap = $('proceed-wrap');
 
   if (req.status === 'pending') {
-    setBanner('pending', 'OUT-OF-BAND APPROVAL REQUIRED');
+    promptEl.textContent = promptForCategory(req.category);
+    setStatusLine('pending', '');
     approveBtn.disabled = false;
     denyBtn.disabled = false;
     proceedWrap.hidden = true;
     updateApproveButtonLabel();
   } else if (req.status === 'approved') {
-    setBanner('approved', `APPROVED ONCE · ${req.decidedChannel?.toUpperCase() || 'VERIFIED'}`);
+    promptEl.textContent = 'Allowed once';
+    setStatusLine(
+      'approved',
+      `Approved once via ${channelDisplayName(req.decidedChannel)}`,
+      req.decidedChannel
+    );
     approveBtn.disabled = true;
     denyBtn.disabled = true;
     if (req.source === 'dnr' && req.sanitizedUrl.startsWith('http')) {
@@ -83,21 +159,23 @@ function renderRequest(req: ApprovalRequest): void {
       ($('btn-proceed') as HTMLAnchorElement).href = req.sanitizedUrl;
     }
     setFeedback(
-      `Verified via ${req.decidedChannel ?? 'out-of-band 2FA'}. Single-use 60s unlock active for ${req.host} — return to the guarded tab to complete this action once.`,
+      `Allowed once for ${req.host} for 60 seconds. Return to the tab to finish.`,
       'success'
     );
   } else if (req.status === 'denied') {
-    setBanner('denied', 'DENIED BY OWNER · LOCKED');
+    promptEl.textContent = 'Action blocked';
+    setStatusLine('denied', 'Blocked by owner');
     approveBtn.disabled = true;
     denyBtn.disabled = true;
     proceedWrap.hidden = true;
-    setFeedback('Action denied. Hard-block remains active and the decision was recorded in the local audit log.', 'error');
+    setFeedback('Action stayed blocked and was saved to your activity log.', 'error');
   } else {
-    setBanner('expired', 'EXPIRED · FAIL-CLOSED');
+    promptEl.textContent = 'Request expired';
+    setStatusLine('expired', 'Expired — action stayed blocked');
     approveBtn.disabled = true;
     denyBtn.disabled = true;
     proceedWrap.hidden = true;
-    setFeedback('Approval window expired (fail-closed). Action remains blocked.', 'error');
+    setFeedback('This request expired. The action stayed blocked.', 'error');
   }
 
   updateCountdown();
@@ -105,24 +183,36 @@ function renderRequest(req: ApprovalRequest): void {
 
 function updateApproveButtonLabel(): void {
   const btn = $('btn-approve') as HTMLButtonElement;
-  const enrollHint = $('enroll-hint');
+  const useExternalQr = ($('toggle-external-qr') as HTMLInputElement).checked;
+  const qrWrap = $('qr-toggle-wrap');
+  const qrLabel = $('qr-toggle-label');
+
+  qrWrap.dataset.active = String(useExternalQr);
+  qrLabel.textContent = useExternalQr
+    ? 'Using phone passkey (QR) · Switch to Touch ID'
+    : 'Use phone passkey (QR)';
+
   if (!currentCredential) {
-    btn.textContent = 'Enroll Device Passkey (Touch ID / Windows Hello)';
-    enrollHint.hidden = false;
+    btn.textContent = useExternalQr ? 'Set up phone passkey' : 'Set up Touch ID';
   } else {
-    btn.textContent = 'Verify with Touch ID / Passkey (Approve Once · 60s)';
-    enrollHint.hidden = true;
+    btn.textContent = useExternalQr ? 'Approve with phone passkey' : 'Approve with Touch ID';
   }
 }
 
 function updateCountdown(): void {
   const el = $('countdown-value');
-  if (!currentRequest || currentRequest.status !== 'pending') {
-    el.textContent = currentRequest?.status === 'approved' ? '60s UNLOCK' : 'LOCKED';
+  if (!currentRequest) {
+    el.textContent = '';
+    return;
+  }
+  if (currentRequest.status !== 'pending') {
+    if (currentRequest.status === 'approved') el.textContent = 'Allowed for 60s';
+    else if (currentRequest.status === 'denied') el.textContent = 'Blocked';
+    else el.textContent = 'Expired';
     return;
   }
   const remainingSec = Math.max(0, Math.ceil((currentRequest.expiresAt - Date.now()) / 1000));
-  el.textContent = `${remainingSec}s`;
+  el.textContent = formatRemainingTime(remainingSec);
   if (remainingSec === 0) {
     currentRequest.status = 'expired';
     renderRequest(currentRequest);
@@ -161,13 +251,13 @@ async function enrollPasskey(useExternalQr: boolean): Promise<WebAuthnCredential
   })) as PublicKeyCredential | null;
 
   if (!cred) {
-    throw new Error('Passkey enrollment was cancelled');
+    throw new Error('Setup was cancelled.');
   }
 
   const response = cred.response as AuthenticatorAttestationResponse;
   const spki = response.getPublicKey();
   if (!spki) {
-    throw new Error('Authenticator did not expose SPKI public key');
+    throw new Error('Your device did not return a passkey public key.');
   }
 
   const record: WebAuthnCredentialRecord = {
@@ -177,7 +267,7 @@ async function enrollPasskey(useExternalQr: boolean): Promise<WebAuthnCredential
     authenticatorAttachment: useExternalQr ? 'any' : 'platform',
     enrolledAt: Date.now(),
     signCount: 0,
-    label: useExternalQr ? 'External / Phone Passkey' : 'Device Biometric Passkey',
+    label: useExternalQr ? 'Phone Passkey' : 'Touch ID',
   };
 
   await chrome.runtime.sendMessage({
@@ -196,20 +286,20 @@ async function verifyAndApprove(): Promise<void> {
 
   try {
     if (!currentCredential) {
-      setFeedback('Starting WebAuthn passkey enrollment on this device…', 'info');
+      setFeedback('Follow your device prompt to set up Touch ID…', 'info');
       await enrollPasskey(useExternalQr);
-      setFeedback('Passkey enrolled! Click Verify again (or complete prompt) to approve this action.', 'success');
+      setFeedback('Touch ID is ready. Click Approve with Touch ID to allow this once.', 'success');
       return;
     }
 
-    setFeedback('Requesting cryptographic challenge from Agent2FA…', 'info');
+    setFeedback('Waiting for Touch ID…', 'info');
     const ticketRes = (await chrome.runtime.sendMessage({
       type: 'ISSUE_WEBAUTHN_CHALLENGE',
       requestId: currentRequest.requestId,
     })) as { ok: boolean; challenge?: string; error?: string };
 
     if (!ticketRes.ok || !ticketRes.challenge) {
-      throw new Error(ticketRes.error || 'Failed to issue WebAuthn challenge');
+      throw new Error(ticketRes.error || 'Could not start verification.');
     }
 
     const challengeBytes = base64UrlToBytes(ticketRes.challenge);
@@ -230,7 +320,7 @@ async function verifyAndApprove(): Promise<void> {
     })) as PublicKeyCredential | null;
 
     if (!assertion) {
-      throw new Error('Verification cancelled (fail-closed)');
+      throw new Error('Verification cancelled. Action stayed blocked.');
     }
 
     const authResp = assertion.response as AuthenticatorAssertionResponse;
@@ -246,12 +336,15 @@ async function verifyAndApprove(): Promise<void> {
     })) as { ok: boolean; request?: ApprovalRequest; error?: string };
 
     if (!verifyRes.ok || !verifyRes.request) {
-      throw new Error(verifyRes.error || 'Signature verification rejected');
+      throw new Error(verifyRes.error || 'Verification did not match. Action stayed blocked.');
     }
 
     renderRequest(verifyRes.request);
   } catch (err) {
-    setFeedback(err instanceof Error ? err.message : 'Verification failed (fail-closed)', 'error');
+    setFeedback(
+      err instanceof Error ? err.message : 'Verification failed. Action stayed blocked.',
+      'error'
+    );
   }
 }
 
@@ -264,16 +357,18 @@ async function denyCurrentRequest(): Promise<void> {
   if (res.ok && res.request) {
     renderRequest(res.request);
   } else {
-    setFeedback(res.error || 'Failed to deny request', 'error');
+    setFeedback(res.error || 'Could not block request.', 'error');
   }
 }
 
 async function init(): Promise<void> {
   // N5: Frame-bust clickjacking protection — approve.html MUST NEVER operate inside an iframe.
   if (isFramed) {
-    setBanner('denied', 'FRAMING BLOCKED · CLICKJACKING GUARD');
+    $('prompt-title').textContent = 'Blocked in embedded frame';
+    $('countdown-value').textContent = 'Blocked';
+    setStatusLine('framed', 'Framing blocked');
     setFeedback(
-      'Agent2FA refused to activate inside an embedded frame. Open this approval page in a top-level browser tab.',
+      'For your safety, Agent2FA cannot approve actions inside an embedded frame. Open this page in its own browser tab.',
       'error'
     );
     ($('btn-approve') as HTMLButtonElement).disabled = true;
@@ -290,11 +385,9 @@ async function init(): Promise<void> {
       authenticatorAttachment: 'platform',
       enrolledAt: Date.now() - 86_400_000,
       signCount: 4,
-      label: 'Mac Touch ID Passkey',
+      label: 'Touch ID',
     };
-    const tgBanner = $('telegram-status');
-    tgBanner.hidden = false;
-    tgBanner.textContent = 'Sent to Telegram · Waiting for phone tap…';
+    setChannelStatusLine(true);
     renderRequest({
       requestId: '9f4a7c2e18b50d63a1f09e8c7b4d2a11',
       tabId: 12,
@@ -305,7 +398,7 @@ async function init(): Promise<void> {
       ruleId: 'pay.action.en_keyword',
       actionText: 'Pay $1,999.00',
       amount: '$1,999.00',
-      reason: 'Blocked payment/order/subscription action',
+      reason: 'Blocked payment action',
       source: 'dom',
       actionHash: 'e3b0c44298fc1c149afbf4c8996fb924',
       createdAt: Date.now() - 4000,
@@ -322,13 +415,12 @@ async function init(): Promise<void> {
   currentSettings = stateRes.settings;
   currentCredential = stateRes.webauthn;
 
-  const tgBanner = $('telegram-status');
-  if (currentSettings.telegram.enabled && currentSettings.telegram.hasBotToken && currentSettings.telegram.chatId) {
-    tgBanner.hidden = false;
-    tgBanner.textContent = 'Sent to Telegram · Waiting for phone tap…';
-  } else {
-    tgBanner.hidden = true;
-  }
+  const tgActive = Boolean(
+    currentSettings.telegram.enabled &&
+      currentSettings.telegram.hasBotToken &&
+      currentSettings.telegram.chatId
+  );
+  setChannelStatusLine(tgActive);
 
   const reqRes = (await chrome.runtime.sendMessage({
     type: 'GET_REQUEST',
@@ -337,8 +429,10 @@ async function init(): Promise<void> {
   })) as { request: ApprovalRequest | null };
 
   if (!reqRes.request) {
-    setBanner('expired', 'NO ACTIVE APPROVAL REQUEST');
-    setFeedback('No pending out-of-band approval request was found. You may close this tab.', 'info');
+    $('prompt-title').textContent = 'No pending approval';
+    $('payload-host').textContent = 'You can close this tab.';
+    $('countdown-value').textContent = '';
+    setStatusLine('expired', 'No active request');
     ($('btn-approve') as HTMLButtonElement).disabled = true;
     ($('btn-deny') as HTMLButtonElement).disabled = true;
     return;
@@ -366,6 +460,9 @@ $('btn-approve').addEventListener('click', () => {
 });
 $('btn-deny').addEventListener('click', () => {
   void denyCurrentRequest();
+});
+$('toggle-external-qr').addEventListener('change', () => {
+  updateApproveButtonLabel();
 });
 
 void init();

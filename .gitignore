@@ -1,0 +1,17 @@
+# Dependencies & builds
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Local artifacts & screenshots
+.DS_Store
+*.log
+.env
+.env.*
+tmp/
+.tmp/
+*.pem
+*.crx
+*.zip

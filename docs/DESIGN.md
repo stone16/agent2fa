@@ -118,10 +118,34 @@ High-contrast neutral ink ramp + one obsidian primary action fill + one restrain
 
 ## Typography
 
-- **Primary UI face:** Native OS UI sans (`-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif`). Zero remote font fetches preserves strict zero-backend offline privacy and matches the OS biometric sheet Chrome presents right beside `approve.html`.
+- **Primary UI face (Latin + CJK):** Native OS UI sans (`-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`). Zero remote font fetches preserves strict zero-backend offline privacy and matches both macOS/Windows system biometric sheets and native Simplified Chinese rendering (`PingFang SC` / `Microsoft YaHei`) without faux italics or negative body tracking on CJK.
 - **Tabular numerals:** `font-variant-numeric: tabular-nums lining-nums` on monetary amounts, countdown timers, and timestamps so digits never jitter.
 - **Weight discipline (`<= 3` weights per screen):** Regular (`400`), Medium (`500`), Semibold/Bold (`600` on controls/headings, `700` strictly on the `approve.html` hero amount).
 - **Monospace restriction:** `ui-monospace` is **banned** on default visible labels, headings, hosts, and status lines. It appears **only** inside collapsed `<details>` technical disclosures (sanitized URL, rule ID, request ID, UTC timestamp, cryptographic parameters).
+
+---
+
+## Decision Budget ("Minimum Information, Maximum Decision")
+
+Assume the user does not know how browser extensions, rules, or cryptography work. Every default screen must present the **minimum information required to make the highest-leverage decision**, collapsing everything else behind native disclosures:
+
+| Surface | Decision the User Makes | Visible Information Budget | Collapsed Behind `<details>` |
+|---|---|---|---|
+| `approve.html` | Allow once with Touch ID / phone, or Block | 1 plain sentence + giant amount + merchant + 2 decision buttons + optional 1-line Telegram note (`<= 25` EN words / `<= 38` ZH chars) | Button text, sanitized URL, category, rule ID, UTC timestamp, request ID |
+| `popup.html` | Pause/resume guard, enable All websites, switch language, open Settings | Protection status + 1-line description + optional 1-line AI session note + All websites row + 1-line channel dot + max 3 recent items (`<= 35` EN words) | None (links to Settings) |
+| `options.html` | Configure Touch ID, Telegram, 4 block toggles, All websites, inspect/export/clear Activity | 4 calm single-column decision cards (`Unlock`, `Phone approval`, `What to block`, `Activity`) + 1-line threat summary (`<= 105` EN words) | Security details, Advanced (Slack/ntfy/API base), Custom rules, Full threat model |
+
+---
+
+## Bilingual i18n (`en` & `zh-CN`)
+
+- **Chrome Extension `_locales/`:** `manifest.json` declares `"default_locale": "en"` with `__MSG_extName__`, `__MSG_extDescription__`, and `__MSG_actionTitle__` backed by `public/_locales/en/messages.json` and `public/_locales/zh_CN/messages.json`.
+- **Single Runtime Module (`src/shared/i18n.ts`):**
+  - Resolution order: preview `?lang=` override (only when `?preview=1`) → persisted `settings.language` (`'en' | 'zh-CN'`) → auto-detect (`chrome.i18n.getUILanguage()` / `navigator.language`, mapping `/^zh/i` to `'zh-CN'`, everything else to `'en'`).
+  - Live one-click switcher (`中 / EN` in Popup, `中文 / EN` in Options) updates `<html lang>` and every string immediately without page reload and persists to `chrome.storage.local`.
+  - Synchronized across all surfaces: `approve.html`, `popup.html`, `options.html`, content-script status toasts (`guard.ts` via `GET_GUARD_CONFIG` / `GUARD_CONFIG_UPDATED`, preserving N1 storage isolation), and Telegram approval prompts/buttons (`telegram.ts`).
+- **Voice Contract (Zero Machine-Translation Tone):** Chinese copy is short, direct, and conversational (`AI 试图付款`, `用 Touch ID 批准`, `拦截`, `保护已开启`, `已发到手机 · 批准后仅本次有效`). Never translate internal engineering terms literally (`带外门栓`, `确定性硬阻断`, `已脱敏事件` are banned).
+- **Parity Gate:** `packages/extension/test/i18n.test.ts` enforces 100% key parity and zero empty values between `en` and `zh-CN`.
 
 ---
 

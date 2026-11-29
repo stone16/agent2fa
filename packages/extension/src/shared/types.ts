@@ -84,9 +84,14 @@ export interface WebhookConfig {
   provider: 'slack' | 'ntfy';
 }
 
+export type Locale = 'en' | 'zh-CN';
+
+export type LanguagePreference = 'auto' | Locale;
+
 export interface ExtensionSettings {
   agentMode: boolean;
   autoActivateOnAutomation: boolean;
+  language: LanguagePreference;
   policy: Required<UserPolicyConfig> & {
     enabledCategories: {
       payment_url: boolean;
@@ -138,6 +143,7 @@ export interface RedactedExtensionSettings extends Omit<ExtensionSettings, 'tele
 
 export interface GuardConfigPayload {
   agentMode: boolean;
+  language: LanguagePreference;
   policy: ExtensionSettings['policy'];
 }
 

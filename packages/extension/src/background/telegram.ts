@@ -1,4 +1,5 @@
 import { redactSensitive, sanitizeUrl } from '@agent2fa/rules';
+import { t, type Locale } from '../shared/i18n.js';
 import type { ApprovalRequest, AuditDecision, TelegramConfig, WebhookConfig } from '../shared/types.js';
 
 export interface TelegramCallbackEvent {
@@ -14,26 +15,24 @@ function buildTelegramApiUrl(config: TelegramConfig, method: string): string {
   return `${base}/bot${encodeURIComponent(config.botToken)}/${method}`;
 }
 
-export function formatTelegramApprovalMessage(req: ApprovalRequest): string {
+export function formatTelegramApprovalMessage(req: ApprovalRequest, locale: Locale = 'en'): string {
   const lines = [
-    '🛡️ Agent2FA — Out-of-Band Approval Required',
+    t(locale, 'tgPromptHeader'),
     '',
-    `Host: ${redactSensitive(req.host, 100)}`,
-    `Category: ${req.category.toUpperCase()}`,
-    ...(req.amount ? [`Amount: ${redactSensitive(req.amount, 40)}`] : []),
-    `Action: ${redactSensitive(req.actionText, 120)}`,
-    `URL: ${sanitizeUrl(req.sanitizedUrl)}`,
-    `Rule: ${req.ruleId}`,
-    `Request: ${req.requestId.slice(0, 12)}`,
+    `${t(locale, 'tgFieldSite')}: ${redactSensitive(req.host, 100)}`,
+    ...(req.amount ? [`${t(locale, 'tgFieldAmount')}: ${redactSensitive(req.amount, 40)}`] : []),
+    `${t(locale, 'tgFieldAction')}: ${redactSensitive(req.actionText, 120)}`,
+    `${t(locale, 'tgFieldUrl')}: ${sanitizeUrl(req.sanitizedUrl)}`,
     '',
-    'Approve once unlocks this exact host & action for 60s (single-use).',
+    t(locale, 'tgPromptFooter'),
   ];
   return lines.join('\n');
 }
 
 export async function sendTelegramApprovalPrompt(
   config: TelegramConfig,
-  req: ApprovalRequest
+  req: ApprovalRequest,
+  locale: Locale = 'en'
 ): Promise<{ ok: boolean; error?: string }> {
   if (!config.enabled || !config.botToken || !config.chatId) {
     return { ok: false, error: 'Telegram not configured' };
@@ -44,17 +43,17 @@ export async function sendTelegramApprovalPrompt(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: config.chatId,
-        text: formatTelegramApprovalMessage(req),
+        text: formatTelegramApprovalMessage(req, locale),
         disable_web_page_preview: true,
         reply_markup: {
           inline_keyboard: [
             [
               {
-                text: '✅ Approve Once (60s)',
+                text: t(locale, 'tgBtnApprove'),
                 callback_data: `approve:${req.requestId}`,
               },
               {
-                text: '🛑 Deny & Lock',
+                text: t(locale, 'tgBtnBlock'),
                 callback_data: `deny:${req.requestId}`,
               },
             ],
@@ -73,7 +72,8 @@ export async function sendTelegramApprovalPrompt(
 }
 
 export async function sendTelegramTestPing(
-  config: TelegramConfig
+  config: TelegramConfig,
+  locale: Locale = 'en'
 ): Promise<{ ok: boolean; error?: string }> {
   if (!config.botToken || !config.chatId) {
     return { ok: false, error: 'Bot Token and Chat ID are required' };
@@ -84,7 +84,7 @@ export async function sendTelegramTestPing(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: config.chatId,
-        text: '🛡️ Agent2FA test ping succeeded. Your browser will send out-of-band approval cards to this chat.',
+        text: t(locale, 'tgTestMessage'),
       }),
     });
     const data = (await res.json()) as { ok?: boolean; description?: string };

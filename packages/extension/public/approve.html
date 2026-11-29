@@ -13,7 +13,7 @@
           <img src="icons/icon-32.png" alt="Agent2FA" />
           <span>Agent2FA</span>
         </div>
-        <span id="countdown-value" class="approve-timer tabular">2:00 left</span>
+        <span id="countdown-value" class="approve-timer tabular">2:00</span>
       </header>
 
       <section class="approve-hero">
@@ -44,46 +44,49 @@
         </button>
       </div>
 
-      <div class="approve-meta-foot">
+      <div id="telegram-meta-foot" class="approve-meta-foot" hidden>
         <div id="telegram-status" class="approve-channel-line">
-          <span id="channel-dot" class="status-dot dot-ok" hidden></span>
-          <span id="channel-line-text">Allows once for 60s</span>
+          <span class="status-dot dot-ok" aria-hidden="true"></span>
+          <span id="channel-line-text">Sent to Telegram · 60s once</span>
         </div>
-        <label id="qr-toggle-wrap" class="qr-link-toggle" data-active="false">
-          <input id="toggle-external-qr" type="checkbox" class="sr-only" />
-          <span id="qr-toggle-label">Use phone passkey (QR)</span>
-        </label>
       </div>
 
-      <details class="disclosure approve-details">
-        <summary>
-          <span>Details</span>
-          <svg class="disclosure-chevron" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M6 3.5L10.5 8L6 12.5" />
-          </svg>
-        </summary>
-        <div class="disclosure-body">
-          <dl class="details-list">
-            <dt>Button</dt>
-            <dd id="payload-action">—</dd>
+      <div class="approve-foot-bar">
+        <details class="disclosure approve-details">
+          <summary>
+            <span id="details-summary-text">Details</span>
+            <svg class="disclosure-chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6 3.5L10.5 8L6 12.5" />
+            </svg>
+          </summary>
+          <div class="disclosure-body">
+            <dl class="details-list">
+              <dt id="dt-button">Button</dt>
+              <dd id="payload-action">—</dd>
 
-            <dt>URL</dt>
-            <dd id="payload-url" class="mono-detail">—</dd>
+              <dt id="dt-url">URL</dt>
+              <dd id="payload-url" class="mono-detail">—</dd>
 
-            <dt>Category</dt>
-            <dd id="payload-category" class="mono-detail">—</dd>
+              <dt id="dt-category">Category</dt>
+              <dd id="payload-category" class="mono-detail">—</dd>
 
-            <dt>Rule</dt>
-            <dd id="payload-rule" class="mono-detail">—</dd>
+              <dt id="dt-rule">Rule</dt>
+              <dd id="payload-rule" class="mono-detail">—</dd>
 
-            <dt>Time</dt>
-            <dd id="payload-time" class="mono-detail">—</dd>
+              <dt id="dt-time">Time</dt>
+              <dd id="payload-time" class="mono-detail">—</dd>
 
-            <dt>Request ID</dt>
-            <dd id="payload-reqid" class="mono-detail">—</dd>
-          </dl>
-        </div>
-      </details>
+              <dt id="dt-reqid">Request ID</dt>
+              <dd id="payload-reqid" class="mono-detail">—</dd>
+            </dl>
+          </div>
+        </details>
+
+        <label id="qr-toggle-wrap" class="qr-link-toggle" data-active="false">
+          <input id="toggle-external-qr" type="checkbox" class="sr-only" />
+          <span id="qr-toggle-label">Use phone (QR)</span>
+        </label>
+      </div>
     </main>
     <script type="module" src="approve.js"></script>
   </body>

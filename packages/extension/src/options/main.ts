@@ -1,3 +1,10 @@
+import {
+  formatShortDate,
+  formatShortDateTime,
+  resolveLocale,
+  t,
+  type Locale,
+} from '../shared/i18n.js';
 import type {
   AuditEntry,
   RedactedExtensionSettings,
@@ -6,8 +13,6 @@ import type {
 import { base64UrlToBytes, bytesToBase64Url } from '../shared/webauthn.js';
 
 const isPreviewDemo = new URLSearchParams(location.search).get('preview') === '1';
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -22,34 +27,26 @@ interface OptionsState {
   hasAllSites: boolean;
 }
 
-function formatShortDate(ts: number): string {
-  const d = new Date(ts);
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
-}
-
-function formatShortDateTime(ts: number): string {
-  const d = new Date(ts);
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${hh}:${mm}`;
-}
+let currentState: OptionsState | null = null;
+let currentLocale: Locale = resolveLocale('auto', {
+  isPreview: isPreviewDemo,
+  search: location.search,
+});
 
 function formatDecision(decision: AuditEntry['decision']): { label: string; dotClass: string } {
   switch (decision) {
     case 'approved':
-      return { label: 'Approved', dotClass: 'dot-ok' };
+      return { label: t(currentLocale, 'decisionApproved'), dotClass: 'dot-ok' };
     case 'replayed-rejected':
-      return { label: 'Replay blocked', dotClass: 'dot-danger' };
+      return { label: t(currentLocale, 'decisionReplayBlocked'), dotClass: 'dot-danger' };
     case 'expired':
-      return { label: 'Expired', dotClass: 'dot-muted' };
+      return { label: t(currentLocale, 'decisionExpired'), dotClass: 'dot-muted' };
     case 'denied':
     case 'blocked':
     default:
-      return { label: 'Blocked', dotClass: 'dot-danger' };
+      return { label: t(currentLocale, 'decisionBlocked'), dotClass: 'dot-danger' };
   }
 }
-
-let currentState: OptionsState | null = null;
 
 function setStatus(id: string, text: string, tone: 'info' | 'success' | 'error' = 'info'): void {
   const el = $(id);
@@ -67,6 +64,86 @@ function parseLines(val: string): string[] {
 function syncTelegramFieldState(): void {
   const enabled = ($('tg-enabled') as HTMLInputElement).checked;
   $('tg-fields').dataset.disabled = String(!enabled);
+}
+
+function applyStaticLabels(locale: Locale): void {
+  document.documentElement.lang = locale;
+  document.title = t(locale, 'optionsPageTitle');
+
+  $('lang-zh').textContent = t(locale, 'langZhLabel');
+  $('lang-en').textContent = t(locale, 'langEnLabel');
+  $('lang-zh').setAttribute('aria-pressed', String(locale === 'zh-CN'));
+  $('lang-en').setAttribute('aria-pressed', String(locale === 'en'));
+
+  $('options-title').textContent = t(locale, 'brandName');
+  $('options-subtitle').textContent = t(locale, 'optionsSubtitle');
+
+  $('title-unlock').textContent = t(locale, 'optionsUnlockTitle');
+  $('desc-unlock').textContent = t(locale, 'optionsUnlockDesc');
+  $('btn-enroll-passkey').textContent = t(locale, 'optionsBtnSetupTouchId');
+  $('btn-test-passkey').textContent = t(locale, 'optionsBtnTest');
+  $('btn-reset-passkey').textContent = t(locale, 'optionsBtnReset');
+  $('summary-security-details').textContent = t(locale, 'optionsSecurityDetails');
+  $('sec-bullet-1').textContent = t(locale, 'optionsSecBullet1');
+  $('sec-bullet-2').textContent = t(locale, 'optionsSecBullet2');
+  $('sec-bullet-3').textContent = t(locale, 'optionsSecBullet3');
+  $('sec-bullet-4').textContent = t(locale, 'optionsSecBullet4');
+
+  $('title-phone').textContent = t(locale, 'optionsPhoneTitle');
+  $('title-telegram').textContent = t(locale, 'optionsTelegramTitle');
+  $('desc-telegram').textContent = t(locale, 'optionsTelegramDesc');
+  $('label-tg-token').textContent = t(locale, 'optionsTelegramTokenLabel');
+  $('label-tg-chat').textContent = t(locale, 'optionsTelegramChatLabel');
+  $('btn-save-channels').textContent = t(locale, 'optionsBtnSave');
+  $('btn-test-telegram').textContent = t(locale, 'optionsBtnSendTest');
+  $('summary-advanced').textContent = t(locale, 'optionsAdvancedSummary');
+  $('label-tg-api-base').textContent = t(locale, 'optionsTelegramApiBase');
+  $('title-webhook').textContent = t(locale, 'optionsWebhookTitle');
+  $('desc-webhook').textContent = t(locale, 'optionsWebhookDesc');
+  $('label-wh-provider').textContent = t(locale, 'optionsWebhookProvider');
+  $('opt-wh-slack').textContent = t(locale, 'optionsWebhookSlack');
+  $('opt-wh-ntfy').textContent = t(locale, 'optionsWebhookNtfy');
+  $('label-wh-url').textContent = t(locale, 'optionsWebhookUrl');
+  $('hint-ntfy').textContent = t(locale, 'optionsNtfyHint');
+
+  $('title-block').textContent = t(locale, 'optionsBlockTitle');
+  $('label-toggle-payments').textContent = t(locale, 'optionsTogglePayments');
+  $('label-toggle-cards').textContent = t(locale, 'optionsToggleCards');
+  $('label-toggle-delete').textContent = t(locale, 'optionsToggleDelete');
+  $('label-toggle-auto-ai').textContent = t(locale, 'optionsToggleAutoAi');
+  $('title-all-sites').textContent = t(locale, 'optionsAllSitesTitle');
+  $('summary-custom-rules').textContent = t(locale, 'optionsCustomRulesSummary');
+  $('label-allowlist').textContent = t(locale, 'optionsAllowlistLabel');
+  $('label-blocklist').textContent = t(locale, 'optionsBlocklistLabel');
+  $('label-keywords').textContent = t(locale, 'optionsKeywordsLabel');
+  $('btn-save-rules').textContent = t(locale, 'optionsBtnSave');
+
+  $('title-activity').textContent = t(locale, 'optionsActivityTitle');
+  $('opt-filter-all').textContent = t(locale, 'optionsFilterAll');
+  $('opt-filter-blocked').textContent = t(locale, 'optionsFilterBlocked');
+  $('opt-filter-approved').textContent = t(locale, 'optionsFilterApproved');
+  $('opt-filter-replay').textContent = t(locale, 'optionsFilterReplay');
+  $('opt-filter-expired').textContent = t(locale, 'optionsFilterExpired');
+  $('btn-export-audit').textContent = t(locale, 'optionsBtnExport');
+  $('btn-clear-audit').textContent = t(locale, 'optionsBtnClear');
+  $('th-time').textContent = t(locale, 'optionsColTime');
+  $('th-site').textContent = t(locale, 'optionsColSite');
+  $('th-action').textContent = t(locale, 'optionsColAction');
+  $('th-result').textContent = t(locale, 'optionsColResult');
+
+  $('threat-summary-line').textContent = t(locale, 'optionsThreatLine');
+  $('summary-threat').textContent = t(locale, 'optionsThreatSummary');
+  $('threat-full-copy').textContent = t(locale, 'optionsThreatFull');
+  $('footer-built-by').textContent = t(locale, 'optionsFooterBuiltBy');
+  $('footer-license').textContent = t(locale, 'optionsFooterLicense');
+}
+
+function localizePreviewAction(actionText: string): string {
+  if (currentLocale !== 'zh-CN') return actionText;
+  if (actionText === 'Delete DNS record') return '删除 DNS 记录';
+  if (actionText === 'Delete this repository') return '删除代码仓库';
+  if (actionText === 'Pay $1,999.00') return '支付 $1,999.00';
+  return actionText;
 }
 
 function renderAuditTable(entries: AuditEntry[]): void {
@@ -88,7 +165,7 @@ function renderAuditTable(entries: AuditEntry[]): void {
     const td = document.createElement('td');
     td.colSpan = 4;
     td.className = 'table-empty';
-    td.textContent = 'No matching activity yet.';
+    td.textContent = t(currentLocale, 'optionsActivityEmpty');
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
@@ -99,7 +176,7 @@ function renderAuditTable(entries: AuditEntry[]): void {
 
     const timeTd = document.createElement('td');
     timeTd.className = 'audit-cell-time';
-    timeTd.textContent = formatShortDateTime(e.ts);
+    timeTd.textContent = formatShortDateTime(e.ts, currentLocale);
 
     const hostTd = document.createElement('td');
     hostTd.className = 'audit-cell-site';
@@ -107,10 +184,11 @@ function renderAuditTable(entries: AuditEntry[]): void {
 
     const actionTd = document.createElement('td');
     actionTd.className = 'audit-cell-action';
-    actionTd.textContent =
+    const rawAction =
       e.amount && !e.actionText.includes(e.amount)
         ? `${e.actionText} (${e.amount})`
         : e.actionText;
+    actionTd.textContent = isPreviewDemo ? localizePreviewAction(rawAction) : rawAction;
 
     const decTd = document.createElement('td');
     decTd.className = 'audit-cell-result';
@@ -132,8 +210,9 @@ function renderAuditTable(entries: AuditEntry[]): void {
 
 function renderState(state: OptionsState): void {
   currentState = state;
+  applyStaticLabels(currentLocale);
 
-  // Unlock method
+  // Unlock
   const passkeyDot = $('passkey-dot');
   const passkeyMeta = $('passkey-meta');
   const enrollBtn = $('btn-enroll-passkey') as HTMLButtonElement;
@@ -144,10 +223,12 @@ function renderState(state: OptionsState): void {
     passkeyDot.className = 'status-dot dot-ok';
     passkeyMeta.textContent = '';
     const ready = document.createElement('span');
-    ready.textContent = 'Touch ID is ready';
+    ready.textContent = t(currentLocale, 'optionsUnlockReady');
     const added = document.createElement('span');
     added.className = 'status-summary-muted';
-    added.textContent = ` · Added ${formatShortDate(state.webauthn.enrolledAt)}`;
+    added.textContent = t(currentLocale, 'optionsUnlockAdded', {
+      date: formatShortDate(state.webauthn.enrolledAt, currentLocale),
+    });
     passkeyMeta.append(ready, added);
     enrollBtn.hidden = true;
     testBtn.hidden = false;
@@ -156,7 +237,7 @@ function renderState(state: OptionsState): void {
     resetBtn.disabled = false;
   } else {
     passkeyDot.className = 'status-dot dot-muted';
-    passkeyMeta.textContent = 'Not set up yet';
+    passkeyMeta.textContent = t(currentLocale, 'optionsUnlockNotSet');
     enrollBtn.hidden = false;
     testBtn.hidden = true;
     resetBtn.hidden = true;
@@ -167,8 +248,8 @@ function renderState(state: OptionsState): void {
   const tgTokenInput = $('tg-token') as HTMLInputElement;
   tgTokenInput.value = '';
   tgTokenInput.placeholder = state.settings.telegram.hasBotToken
-    ? 'Saved locally — leave blank to keep'
-    : 'Paste token from @BotFather';
+    ? t(currentLocale, 'optionsTelegramTokenSaved')
+    : t(currentLocale, 'optionsTelegramTokenEmpty');
   ($('tg-chat-id') as HTMLInputElement).value = state.settings.telegram.chatId;
   ($('tg-api-base') as HTMLInputElement).value = state.settings.telegram.apiBase;
   syncTelegramFieldState();
@@ -194,18 +275,32 @@ function renderState(state: OptionsState): void {
   ($('policy-keywords') as HTMLTextAreaElement).value =
     state.settings.policy.blockedKeywords.join('\n');
 
-  // All-sites permission
+  // All websites
   $('all-sites-sub').textContent = state.hasAllSites
-    ? 'Protecting every website you visit'
-    : 'Currently protecting popular checkout & billing sites';
+    ? t(currentLocale, 'optionsAllSitesSubAll')
+    : t(currentLocale, 'optionsAllSitesSubMinimal');
   ($('btn-toggle-all-sites') as HTMLButtonElement).textContent = state.hasAllSites
-    ? 'Revoke'
-    : 'Enable';
+    ? t(currentLocale, 'optionsBtnRevoke')
+    : t(currentLocale, 'optionsBtnEnable');
 
   renderAuditTable(state.auditLog);
 }
 
-async function saveRules(statusMessage = 'Saved.'): Promise<void> {
+async function setLanguage(locale: Locale): Promise<void> {
+  currentLocale = locale;
+  if (currentState) {
+    currentState.settings.language = locale;
+    renderState(currentState);
+  }
+  if (!isPreviewDemo) {
+    await chrome.runtime.sendMessage({
+      type: 'UPDATE_SETTINGS',
+      settings: { language: locale },
+    });
+  }
+}
+
+async function saveRules(statusKey: 'optionsRulesUpdated' | 'optionsCustomRulesSaved'): Promise<void> {
   if (isPreviewDemo) return;
   const paymentsEnabled = ($('cat-payment-url') as HTMLInputElement).checked;
   await chrome.runtime.sendMessage({
@@ -225,7 +320,7 @@ async function saveRules(statusMessage = 'Saved.'): Promise<void> {
       },
     },
   });
-  setStatus('rules-status', statusMessage, 'success');
+  setStatus('rules-status', t(currentLocale, statusKey), 'success');
   await loadState();
 }
 
@@ -236,6 +331,7 @@ async function loadState(): Promise<void> {
       settings: {
         agentMode: true,
         autoActivateOnAutomation: true,
+        language: currentLocale,
         policy: {
           allowlistHosts: ['staging.internal.example'],
           blockedHosts: ['billing.custom-vendor.example'],
@@ -323,13 +419,21 @@ async function loadState(): Promise<void> {
   }
 
   const state = (await chrome.runtime.sendMessage({ type: 'GET_STATE' })) as OptionsState;
+  currentLocale = resolveLocale(state.settings.language);
   renderState(state);
 }
+
+$('lang-zh').addEventListener('click', () => {
+  void setLanguage('zh-CN');
+});
+$('lang-en').addEventListener('click', () => {
+  void setLanguage('en');
+});
 
 $('btn-enroll-passkey').addEventListener('click', async () => {
   if (isPreviewDemo) return;
   try {
-    setStatus('passkey-status', 'Follow your device prompt to finish setup…', 'info');
+    setStatus('passkey-status', t(currentLocale, 'optionsPasskeyWaiting'), 'info');
     const challenge = new Uint8Array(32);
     crypto.getRandomValues(challenge);
     const userId = new Uint8Array(16);
@@ -349,10 +453,10 @@ $('btn-enroll-passkey').addEventListener('click', async () => {
       },
     })) as PublicKeyCredential | null;
 
-    if (!cred) throw new Error('Setup cancelled.');
+    if (!cred) throw new Error(t(currentLocale, 'approveFeedbackSetupCancelled'));
     const resp = cred.response as AuthenticatorAttestationResponse;
     const spki = resp.getPublicKey();
-    if (!spki) throw new Error('Could not read passkey from this device.');
+    if (!spki) throw new Error(t(currentLocale, 'approveFeedbackNoSpki'));
 
     const record: WebAuthnCredentialRecord = {
       credentialId: bytesToBase64Url(new Uint8Array(cred.rawId)),
@@ -364,17 +468,21 @@ $('btn-enroll-passkey').addEventListener('click', async () => {
       label: 'Touch ID',
     };
     await chrome.runtime.sendMessage({ type: 'SAVE_WEBAUTHN_CREDENTIAL', credential: record });
-    setStatus('passkey-status', 'Touch ID is ready.', 'success');
+    setStatus('passkey-status', t(currentLocale, 'optionsPasskeyReadyToast'), 'success');
     await loadState();
   } catch (err) {
-    setStatus('passkey-status', err instanceof Error ? err.message : 'Setup failed.', 'error');
+    setStatus(
+      'passkey-status',
+      err instanceof Error ? err.message : t(currentLocale, 'optionsPasskeyFailed'),
+      'error'
+    );
   }
 });
 
 $('btn-test-passkey').addEventListener('click', async () => {
   if (isPreviewDemo || !currentState?.webauthn) return;
   try {
-    setStatus('passkey-status', 'Waiting for Touch ID…', 'info');
+    setStatus('passkey-status', t(currentLocale, 'optionsPasskeyVerifying'), 'info');
     const challenge = new Uint8Array(32);
     crypto.getRandomValues(challenge);
     const assertion = (await navigator.credentials.get({
@@ -390,17 +498,21 @@ $('btn-test-passkey').addEventListener('click', async () => {
         timeout: 60_000,
       },
     })) as PublicKeyCredential | null;
-    if (!assertion) throw new Error('Verification cancelled.');
-    setStatus('passkey-status', 'Touch ID verified.', 'success');
+    if (!assertion) throw new Error(t(currentLocale, 'approveFeedbackCancelled'));
+    setStatus('passkey-status', t(currentLocale, 'optionsPasskeyVerifiedToast'), 'success');
   } catch (err) {
-    setStatus('passkey-status', err instanceof Error ? err.message : 'Test failed.', 'error');
+    setStatus(
+      'passkey-status',
+      err instanceof Error ? err.message : t(currentLocale, 'optionsPasskeyTestFailed'),
+      'error'
+    );
   }
 });
 
 $('btn-reset-passkey').addEventListener('click', async () => {
   if (isPreviewDemo) return;
   await chrome.runtime.sendMessage({ type: 'SAVE_WEBAUTHN_CREDENTIAL', credential: null });
-  setStatus('passkey-status', 'Unlock method reset.', 'info');
+  setStatus('passkey-status', t(currentLocale, 'optionsPasskeyCleared'), 'info');
   await loadState();
 });
 
@@ -440,29 +552,31 @@ $('btn-save-channels').addEventListener('click', async () => {
       },
     },
   });
-  setStatus('channels-status', 'Saved locally on this device.', 'success');
+  setStatus('channels-status', t(currentLocale, 'optionsChannelsSaved'), 'success');
   await loadState();
 });
 
 $('btn-test-telegram').addEventListener('click', async () => {
   if (isPreviewDemo) return;
-  setStatus('channels-status', 'Sending test message…', 'info');
+  setStatus('channels-status', t(currentLocale, 'optionsTestSending'), 'info');
   const res = (await chrome.runtime.sendMessage({ type: 'TEST_TELEGRAM' })) as { ok: boolean; error?: string };
   setStatus(
     'channels-status',
-    res.ok ? 'Test message sent to Telegram.' : `Could not reach Telegram: ${res.error || 'unknown error'}`,
+    res.ok
+      ? t(currentLocale, 'optionsTestSent')
+      : t(currentLocale, 'optionsTestError', { error: res.error || 'unknown' }),
     res.ok ? 'success' : 'error'
   );
 });
 
 for (const id of ['cat-payment-url', 'cat-payment-form', 'cat-destructive-action', 'auto-activate']) {
   $(id).addEventListener('change', () => {
-    void saveRules('Protection settings updated.');
+    void saveRules('optionsRulesUpdated');
   });
 }
 
 $('btn-save-rules').addEventListener('click', () => {
-  void saveRules('Custom sites & keywords saved.');
+  void saveRules('optionsCustomRulesSaved');
 });
 
 $('btn-toggle-all-sites').addEventListener('click', async () => {

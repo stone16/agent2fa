@@ -10,6 +10,7 @@ import {
   ChromeLocalStorageAdapter,
   mergeSettings,
 } from '../shared/storage.js';
+import { resolveLocale, t } from '../shared/i18n.js';
 import type {
   ApprovalRequest,
   AutomationSignal,
@@ -101,6 +102,7 @@ function redactSettingsForUi(settings: ExtensionSettings): RedactedExtensionSett
   return {
     agentMode: settings.agentMode,
     autoActivateOnAutomation: settings.autoActivateOnAutomation,
+    language: settings.language,
     policy: settings.policy,
     webhook: settings.webhook,
     telegram: {
@@ -124,6 +126,7 @@ async function broadcastGuardConfigToTabs(settings: ExtensionSettings): Promise<
         .sendMessage(tab.id, {
           type: 'GUARD_CONFIG_UPDATED',
           agentMode: settings.agentMode,
+          language: settings.language,
           policy: settings.policy,
         })
         .catch(() => {
@@ -271,11 +274,12 @@ async function ensureTelegramPolling(): Promise<void> {
         });
       }
 
+      const locale = resolveLocale(curState.settings.language);
       for (const evt of res.events) {
         if (evt.action === 'approve') {
           const approved = await approvalManager.approveRequest(evt.requestId, 'telegram');
           if (approved.ok) {
-            await answerTelegramCallback(tg, evt.callbackQueryId, '✅ Approved once (60s single-use)');
+            await answerTelegramCallback(tg, evt.callbackQueryId, t(locale, 'tgAckApproved'));
             await syncAllProtectionLayers();
             await scheduleRelockAlarm(approved.grant.grantId, approved.grant.expiresAt);
             broadcastRequestUpdate(approved.request);
@@ -288,7 +292,7 @@ async function ensureTelegramPolling(): Promise<void> {
         } else {
           const denied = await approvalManager.denyRequest(evt.requestId, 'telegram');
           if (denied.ok) {
-            await answerTelegramCallback(tg, evt.callbackQueryId, '🛑 Denied & locked');
+            await answerTelegramCallback(tg, evt.callbackQueryId, t(locale, 'tgAckBlocked'));
             await syncAllProtectionLayers();
             broadcastRequestUpdate(denied.request);
             if (curState.settings.webhook.enabled) {
@@ -324,8 +328,9 @@ async function scheduleRelockAlarm(grantId: string, whenMs: number): Promise<voi
 
 async function notifyOutOfBandChannels(request: ApprovalRequest): Promise<void> {
   const state = await approvalManager.getState();
+  const locale = resolveLocale(state.settings.language);
   if (state.settings.telegram.enabled && state.settings.telegram.botToken && state.settings.telegram.chatId) {
-    void sendTelegramApprovalPrompt(state.settings.telegram, request).then(() => {
+    void sendTelegramApprovalPrompt(state.settings.telegram, request, locale).then(() => {
       void ensureTelegramPolling();
     });
   }
@@ -401,6 +406,7 @@ async function handleMessage(
       const state = await approvalManager.getState();
       return {
         agentMode: state.settings.agentMode,
+        language: state.settings.language,
         policy: state.settings.policy,
       };
     }
@@ -677,7 +683,8 @@ async function handleMessage(
 
     case 'TEST_TELEGRAM': {
       const state = await approvalManager.getState();
-      return sendTelegramTestPing(state.settings.telegram);
+      const locale = resolveLocale(state.settings.language);
+      return sendTelegramTestPing(state.settings.telegram, locale);
     }
 
     case 'TEST_WEBHOOK': {

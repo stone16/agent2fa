@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Agent2FA",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Ask for Touch ID or Telegram before an AI agent pays, enters a card, or deletes.",
+    "description": "Short extension description in Chrome Web Store and Extensions page"
+  },
+  "actionTitle": {
+    "message": "Agent2FA",
+    "description": "Toolbar icon tooltip"
+  }
+}

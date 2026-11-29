@@ -402,6 +402,7 @@ async function runAllE2E() {
               cdp,
               iframeSess,
               `({
+                status: document.getElementById('status-badge')?.dataset?.status,
                 badge: document.getElementById('status-badge')?.textContent,
                 approveDisabled: document.getElementById('btn-approve')?.disabled,
                 denyDisabled: document.getElementById('btn-deny')?.disabled
@@ -409,7 +410,8 @@ async function runAllE2E() {
             ),
           { label: 'iframe frame-bust evaluated' }
         );
-        assert.match(frameState.badge, /Framing blocked/i);
+        assert.equal(frameState.status, 'framed');
+        assert.match(frameState.badge, /Framing blocked|嵌入框架/i);
         assert.equal(frameState.approveDisabled, true);
         assert.equal(frameState.denyDisabled, true);
       }
@@ -463,8 +465,12 @@ async function runAllE2E() {
       await clickSelectorWithMouse(cdp, approve4Session, '#btn-approve');
       await waitFor(
         async () => {
-          const text = await evalInSession(cdp, approve4Session, 'document.getElementById("btn-approve")?.textContent');
-          return text && text.includes('Approve with Touch ID');
+          const enrolled = await evalInSession(
+            cdp,
+            approve4Session,
+            'document.getElementById("btn-approve")?.dataset?.enrolled'
+          );
+          return enrolled === 'true';
         },
         { label: 'WebAuthn passkey enrolled' }
       );
@@ -473,8 +479,12 @@ async function runAllE2E() {
       await clickSelectorWithMouse(cdp, approve4Session, '#btn-approve');
       await waitFor(
         async () => {
-          const status = await evalInSession(cdp, approve4Session, 'document.getElementById("status-badge")?.textContent');
-          return status && status.includes('Approved once');
+          const status = await evalInSession(
+            cdp,
+            approve4Session,
+            'document.getElementById("status-badge")?.dataset?.status'
+          );
+          return status === 'approved';
         },
         { label: 'WebAuthn assertion verified & approved' }
       );
@@ -601,8 +611,12 @@ async function runAllE2E() {
       mockTg.enqueueCallback('424242', `approve:${tgReqId1}`);
       await waitFor(
         async () => {
-          const status = await evalInSession(cdp, tgApproveSession, 'document.getElementById("status-badge")?.textContent');
-          return status && status.includes('Approved once') && status.includes('Telegram');
+          const info = await evalInSession(
+            cdp,
+            tgApproveSession,
+            '({ status: document.getElementById("status-badge")?.dataset?.status, channel: document.getElementById("status-badge")?.dataset?.channel })'
+          );
+          return info && info.status === 'approved' && info.channel === 'telegram';
         },
         { label: 'approve.html live-updated via Telegram approve callback' }
       );
@@ -631,8 +645,12 @@ async function runAllE2E() {
       mockTg.enqueueCallback('424242', `deny:${tgReqId2}`);
       await waitFor(
         async () => {
-          const status = await evalInSession(cdp, tgDenySession, 'document.getElementById("status-badge")?.textContent');
-          return status && status.includes('Blocked');
+          const status = await evalInSession(
+            cdp,
+            tgDenySession,
+            'document.getElementById("status-badge")?.dataset?.status'
+          );
+          return status === 'denied';
         },
         { label: 'approve.html live-updated via Telegram deny callback' }
       );

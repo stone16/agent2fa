@@ -1,3 +1,4 @@
+import { resolveLocale, t, type Locale } from '../shared/i18n.js';
 import type {
   AuditEntry,
   AutomationSignal,
@@ -22,60 +23,87 @@ interface StateSnapshot {
   protectedHostsCount: number;
 }
 
+let currentState: StateSnapshot | null = null;
+let currentLocale: Locale = resolveLocale('auto', {
+  isPreview: isPreviewDemo,
+  search: location.search,
+});
+
 function summarizeDecision(decision: AuditEntry['decision']): { label: string; dotClass: string } {
   if (decision === 'approved') {
-    return { label: 'Approved', dotClass: 'dot-ok' };
+    return { label: t(currentLocale, 'decisionApproved'), dotClass: 'dot-ok' };
   }
   if (decision === 'expired') {
-    return { label: 'Expired', dotClass: 'dot-muted' };
+    return { label: t(currentLocale, 'decisionExpired'), dotClass: 'dot-muted' };
   }
-  return { label: 'Blocked', dotClass: 'dot-danger' };
+  return { label: t(currentLocale, 'decisionBlocked'), dotClass: 'dot-danger' };
 }
 
 function summarizeAction(entry: AuditEntry): string {
   if (entry.amount) return entry.amount;
-  return entry.actionText || 'Sensitive action';
+  if (currentLocale === 'zh-CN' && entry.actionText === 'Delete repository') {
+    return '删除代码仓库';
+  }
+  return entry.actionText || t(currentLocale, 'approveSensitiveAction');
+}
+
+function updateLangSwitcher(locale: Locale): void {
+  document.documentElement.lang = locale;
+  $('lang-zh').textContent = t(locale, 'langZhShort');
+  $('lang-en').textContent = t(locale, 'langEnShort');
+  $('lang-zh').setAttribute('aria-pressed', String(locale === 'zh-CN'));
+  $('lang-en').setAttribute('aria-pressed', String(locale === 'en'));
 }
 
 function render(state: StateSnapshot): void {
+  currentState = state;
+  updateLangSwitcher(currentLocale);
+
   const armed = state.settings.agentMode;
   const toggleBtn = $('agent-mode-toggle') as HTMLButtonElement;
   toggleBtn.dataset.armed = String(armed);
   toggleBtn.setAttribute('aria-pressed', String(armed));
-  $('switch-state-text').textContent = armed ? 'On' : 'Paused';
+  $('switch-state-text').textContent = armed
+    ? t(currentLocale, 'popupSwitchOn')
+    : t(currentLocale, 'popupSwitchOff');
 
-  $('mode-label').textContent = armed ? 'Protection is on' : 'Protection is paused';
+  $('mode-label').textContent = armed
+    ? t(currentLocale, 'popupStatusOn')
+    : t(currentLocale, 'popupStatusPaused');
   $('mode-sublabel').textContent = armed
-    ? 'Pauses before AI pays, enters a card, or deletes.'
-    : 'Paused. AI actions will run without asking.';
+    ? t(currentLocale, 'popupDescOn')
+    : t(currentLocale, 'popupDescPaused');
 
   const autoBanner = $('automation-banner');
   if (state.automationSignals.length > 0) {
     autoBanner.hidden = false;
     const latest = state.automationSignals[state.automationSignals.length - 1]!;
-    $('automation-text').textContent = `AI browser session detected on ${latest.host || 'this tab'}`;
+    $('automation-text').textContent = t(currentLocale, 'popupAiSession', {
+      host: latest.host || 'tab',
+    });
   } else {
     autoBanner.hidden = true;
   }
 
+  $('scope-title').textContent = t(currentLocale, 'popupScopeTitle');
   const scopeSub = $('scope-sublabel');
   const allSitesBtn = $('btn-all-sites') as HTMLButtonElement;
   if (state.hasAllSites) {
-    scopeSub.textContent = 'Protecting every website you visit';
-    allSitesBtn.textContent = 'Active';
+    scopeSub.textContent = t(currentLocale, 'popupScopeSubAll');
+    allSitesBtn.textContent = t(currentLocale, 'popupScopeActive');
     allSitesBtn.disabled = true;
     allSitesBtn.className = 'popup-scope-active';
   } else {
-    scopeSub.textContent = 'Protecting checkout & billing sites';
-    allSitesBtn.textContent = 'Enable';
+    scopeSub.textContent = t(currentLocale, 'popupScopeSubMinimal');
+    allSitesBtn.textContent = t(currentLocale, 'popupScopeEnable');
     allSitesBtn.disabled = false;
     allSitesBtn.className = 'btn btn-secondary btn-compact';
   }
 
   const tgReady = Boolean(state.settings.telegram.enabled && state.settings.telegram.hasBotToken);
   const channelParts: string[] = [];
-  if (state.webauthn) channelParts.push('Touch ID ready');
-  if (tgReady) channelParts.push('Telegram connected');
+  if (state.webauthn) channelParts.push(t(currentLocale, 'popupChannelTouchId'));
+  if (tgReady) channelParts.push(t(currentLocale, 'popupChannelTelegram'));
 
   const channelsDot = $('channels-dot');
   const channelsSummary = $('channels-summary');
@@ -84,8 +112,11 @@ function render(state: StateSnapshot): void {
     channelsSummary.textContent = channelParts.join(' · ');
   } else {
     channelsDot.className = 'status-dot dot-muted';
-    channelsSummary.textContent = 'Set up Touch ID or Telegram in Settings';
+    channelsSummary.textContent = t(currentLocale, 'popupChannelNone');
   }
+
+  $('recent-heading').textContent = t(currentLocale, 'popupRecentTitle');
+  $('btn-open-options').textContent = t(currentLocale, 'popupSettingsLink');
 
   const list = $('recent-audit');
   list.innerHTML = '';
@@ -93,7 +124,7 @@ function render(state: StateSnapshot): void {
   if (recent.length === 0) {
     const empty = document.createElement('li');
     empty.className = 'activity-empty';
-    empty.textContent = 'No recent activity yet.';
+    empty.textContent = t(currentLocale, 'popupRecentEmpty');
     list.appendChild(empty);
   } else {
     for (const entry of recent) {
@@ -126,6 +157,20 @@ function render(state: StateSnapshot): void {
   }
 }
 
+async function setLanguage(locale: Locale): Promise<void> {
+  currentLocale = locale;
+  if (currentState) {
+    currentState.settings.language = locale;
+    render(currentState);
+  }
+  if (!isPreviewDemo) {
+    await chrome.runtime.sendMessage({
+      type: 'UPDATE_SETTINGS',
+      settings: { language: locale },
+    });
+  }
+}
+
 async function refresh(): Promise<void> {
   if (isPreviewDemo) {
     const now = Date.now();
@@ -133,6 +178,7 @@ async function refresh(): Promise<void> {
       settings: {
         agentMode: true,
         autoActivateOnAutomation: true,
+        language: currentLocale,
         policy: {
           allowlistHosts: [],
           blockedHosts: [],
@@ -226,8 +272,16 @@ async function refresh(): Promise<void> {
   }
 
   const state = (await chrome.runtime.sendMessage({ type: 'GET_STATE' })) as StateSnapshot;
+  currentLocale = resolveLocale(state.settings.language);
   render(state);
 }
+
+$('lang-zh').addEventListener('click', () => {
+  void setLanguage('zh-CN');
+});
+$('lang-en').addEventListener('click', () => {
+  void setLanguage('en');
+});
 
 $('agent-mode-toggle').addEventListener('click', async () => {
   if (isPreviewDemo) return;

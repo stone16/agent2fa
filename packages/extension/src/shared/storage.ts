@@ -11,6 +11,7 @@ export function createDefaultSettings(): ExtensionSettings {
   return {
     agentMode: true,
     autoActivateOnAutomation: true,
+    language: 'auto',
     policy: {
       allowlistHosts: [],
       blockedHosts: [],
@@ -72,6 +73,7 @@ export function mergeSettings(
     agentMode: patch.agentMode ?? current.agentMode,
     autoActivateOnAutomation:
       patch.autoActivateOnAutomation ?? current.autoActivateOnAutomation,
+    language: patch.language ?? current.language,
     policy: {
       allowlistHosts: patch.policy?.allowlistHosts ?? current.policy.allowlistHosts,
       blockedHosts: patch.policy?.blockedHosts ?? current.policy.blockedHosts,

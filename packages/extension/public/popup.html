@@ -12,17 +12,23 @@
         <img src="icons/icon-32.png" alt="Agent2FA" />
         <span>Agent2FA</span>
       </div>
-      <button id="agent-mode-toggle" type="button" class="toggle-btn" data-armed="true" aria-pressed="true">
-        <span id="switch-state-text" class="toggle-state-text">On</span>
-        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-      </button>
+      <div class="popup-header-right">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button id="lang-zh" type="button" class="lang-btn" aria-pressed="false">中</button>
+          <button id="lang-en" type="button" class="lang-btn" aria-pressed="true">EN</button>
+        </div>
+        <button id="agent-mode-toggle" type="button" class="toggle-btn" data-armed="true" aria-pressed="true">
+          <span id="switch-state-text" class="toggle-state-text">On</span>
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+        </button>
+      </div>
     </header>
 
     <main>
       <section class="popup-section">
         <h1 id="mode-label" class="popup-status-title">Protection is on</h1>
         <p id="mode-sublabel" class="popup-status-desc">
-          Pauses before AI pays, enters a card, or deletes.
+          Asks you before AI pays or deletes.
         </p>
         <div id="automation-banner" class="popup-session-note" hidden>
           <span class="status-dot dot-muted" aria-hidden="true"></span>
@@ -33,10 +39,8 @@
       <section class="popup-section">
         <div class="popup-scope-row">
           <div class="popup-scope-meta">
-            <div class="popup-scope-title">All websites</div>
-            <div id="scope-sublabel" class="popup-scope-sub">
-              Protecting checkout &amp; billing sites
-            </div>
+            <div id="scope-title" class="popup-scope-title">All websites</div>
+            <div id="scope-sublabel" class="popup-scope-sub">Checkout &amp; billing sites</div>
           </div>
           <button id="btn-all-sites" type="button" class="btn btn-secondary btn-compact">
             Enable
@@ -44,14 +48,14 @@
         </div>
         <div class="popup-channels">
           <span id="channels-dot" class="status-dot dot-ok" aria-hidden="true"></span>
-          <span id="channels-summary">Touch ID ready</span>
+          <span id="channels-summary">Touch ID · Telegram</span>
         </div>
       </section>
 
       <section class="popup-recent-section">
-        <h2 class="popup-section-label">Recent</h2>
+        <h2 id="recent-heading" class="popup-section-label">Recent</h2>
         <ul id="recent-audit" class="activity-list">
-          <li class="activity-empty">Loading…</li>
+          <li class="activity-empty">…</li>
         </ul>
       </section>
     </main>

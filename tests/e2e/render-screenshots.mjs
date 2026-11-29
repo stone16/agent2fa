@@ -9,8 +9,12 @@ import { CdpClient, createPageSession, evalInSession, waitFor } from './harness.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
 const prodDistDir = path.join(repoRoot, 'packages/extension/dist');
-const outDir = process.env.AGENT2FA_SCREENSHOT_DIR || '/tmp/agent2fa-m1-ui-v2';
-const beforeDir = process.env.AGENT2FA_BEFORE_DIR || '/tmp/agent2fa-m1-screenshots';
+const outDir = process.env.AGENT2FA_SCREENSHOT_DIR || '/tmp/agent2fa-ui-v2';
+const beforeDir =
+  process.env.AGENT2FA_BEFORE_DIR ||
+  (fs.existsSync('/tmp/agent2fa-m1-screenshots/approve.png')
+    ? '/tmp/agent2fa-m1-screenshots'
+    : '/Volumes/homes/studio-data/agents/research/2026-11-28-agent-browser-firewall/screenshots-m1');
 
 const HEADLESS_SHELL_BIN =
   process.env.AGENT2FA_HEADLESS_SHELL ||
@@ -76,7 +80,7 @@ function buildComparisonHtml() {
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Agent2FA — Before (v1) vs After (v2)</title>
+    <title>Agent2FA — Before (v1) vs After (v2 EN &amp; 中文)</title>
     <style>
       * { box-sizing: border-box; }
       body {
@@ -84,7 +88,7 @@ function buildComparisonHtml() {
         padding: 40px 44px 52px;
         background: #f2f3f5;
         color: #111317;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Segoe UI", system-ui, sans-serif;
         -webkit-font-smoothing: antialiased;
       }
       header {
@@ -118,26 +122,23 @@ function buildComparisonHtml() {
         letter-spacing: -0.01em;
         color: #111317;
       }
-      .grid {
+      .grid-3 {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 28px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 24px;
         align-items: start;
       }
       .panel {
         background: #ffffff;
         border: 1px solid #e1e4e8;
         border-radius: 14px;
-        padding: 16px;
+        padding: 14px;
       }
       .panel-label {
         font-size: 12.5px;
         font-weight: 600;
         color: #5b616e;
-        margin-bottom: 12px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
+        margin-bottom: 10px;
       }
       .panel-label.after {
         color: #0d6e5b;
@@ -146,7 +147,7 @@ function buildComparisonHtml() {
         background: #f7f7f8;
         border: 1px solid #eceef1;
         border-radius: 10px;
-        padding: 16px;
+        padding: 14px;
         display: flex;
         justify-content: center;
         align-items: flex-start;
@@ -159,54 +160,66 @@ function buildComparisonHtml() {
         box-shadow: 0 2px 10px rgba(17, 24, 39, 0.08);
       }
       .img-stage.popup-stage img {
-        max-width: 360px;
+        max-width: 340px;
       }
     </style>
   </head>
   <body>
     <header>
-      <h1>Agent2FA UI Redesign — Human Minimal (v2)</h1>
-      <span class="subtitle">Before (v1) vs After (v2) · 2x Retina</span>
+      <h1>Agent2FA UI Redesign — Minimum Info, Maximum Decision + Bilingual i18n</h1>
+      <span class="subtitle">Before (v1) · After (v2 EN) · After (v2 中文)</span>
     </header>
 
     <section class="pair">
       <h2 class="pair-title">1. Approval Sheet (approve.html)</h2>
-      <div class="grid">
+      <div class="grid-3">
         <div class="panel">
           <div class="panel-label">Before (v1)</div>
           <div class="img-stage"><img src="/before/approve.png" alt="Approve v1" /></div>
         </div>
         <div class="panel">
-          <div class="panel-label after">After (v2)</div>
-          <div class="img-stage"><img src="/after/approve.png" alt="Approve v2" /></div>
+          <div class="panel-label after">After (v2 · EN)</div>
+          <div class="img-stage"><img src="/after/approve-en.png" alt="Approve v2 EN" /></div>
+        </div>
+        <div class="panel">
+          <div class="panel-label after">After (v2 · 中文)</div>
+          <div class="img-stage"><img src="/after/approve-zh.png" alt="Approve v2 ZH" /></div>
         </div>
       </div>
     </section>
 
     <section class="pair">
       <h2 class="pair-title">2. Toolbar Popover (popup.html)</h2>
-      <div class="grid">
+      <div class="grid-3">
         <div class="panel">
           <div class="panel-label">Before (v1)</div>
           <div class="img-stage popup-stage"><img src="/before/popup.png" alt="Popup v1" /></div>
         </div>
         <div class="panel">
-          <div class="panel-label after">After (v2)</div>
-          <div class="img-stage popup-stage"><img src="/after/popup.png" alt="Popup v2" /></div>
+          <div class="panel-label after">After (v2 · EN)</div>
+          <div class="img-stage popup-stage"><img src="/after/popup-en.png" alt="Popup v2 EN" /></div>
+        </div>
+        <div class="panel">
+          <div class="panel-label after">After (v2 · 中文)</div>
+          <div class="img-stage popup-stage"><img src="/after/popup-zh.png" alt="Popup v2 ZH" /></div>
         </div>
       </div>
     </section>
 
     <section class="pair">
       <h2 class="pair-title">3. Settings Page (options.html)</h2>
-      <div class="grid">
+      <div class="grid-3">
         <div class="panel">
           <div class="panel-label">Before (v1)</div>
           <div class="img-stage"><img src="/before/options.png" alt="Options v1" /></div>
         </div>
         <div class="panel">
-          <div class="panel-label after">After (v2)</div>
-          <div class="img-stage"><img src="/after/options.png" alt="Options v2" /></div>
+          <div class="panel-label after">After (v2 · EN)</div>
+          <div class="img-stage"><img src="/after/options-en.png" alt="Options v2 EN" /></div>
+        </div>
+        <div class="panel">
+          <div class="panel-label after">After (v2 · 中文)</div>
+          <div class="img-stage"><img src="/after/options-zh.png" alt="Options v2 ZH" /></div>
         </div>
       </div>
     </section>
@@ -349,24 +362,22 @@ async function main() {
 
   try {
     const { cdp } = shell;
-    await capturePage(
-      cdp,
-      `${server.baseUrl}/dist/approve.html?preview=1`,
-      path.join(outDir, 'approve.png'),
-      { width: 580, height: 620, fullPage: true }
-    );
-    await capturePage(
-      cdp,
-      `${server.baseUrl}/dist/popup.html?preview=1`,
-      path.join(outDir, 'popup.png'),
-      { width: 360, height: 420, fullPage: true }
-    );
-    await capturePage(
-      cdp,
-      `${server.baseUrl}/dist/options.html?preview=1`,
-      path.join(outDir, 'options.png'),
-      { width: 820, height: 960, fullPage: true }
-    );
+    const captures = [
+      { url: 'approve.html?preview=1&lang=en', file: 'approve-en.png', width: 580, height: 590 },
+      { url: 'approve.html?preview=1&lang=zh-CN', file: 'approve-zh.png', width: 580, height: 590 },
+      { url: 'popup.html?preview=1&lang=en', file: 'popup-en.png', width: 360, height: 420 },
+      { url: 'popup.html?preview=1&lang=zh-CN', file: 'popup-zh.png', width: 360, height: 420 },
+      { url: 'options.html?preview=1&lang=en', file: 'options-en.png', width: 820, height: 960 },
+      { url: 'options.html?preview=1&lang=zh-CN', file: 'options-zh.png', width: 820, height: 960 },
+    ];
+
+    for (const c of captures) {
+      await capturePage(cdp, `${server.baseUrl}/dist/${c.url}`, path.join(outDir, c.file), {
+        width: c.width,
+        height: c.height,
+        fullPage: true,
+      });
+    }
 
     if (
       fs.existsSync(path.join(beforeDir, 'approve.png')) &&
@@ -377,7 +388,7 @@ async function main() {
         cdp,
         `${server.baseUrl}/__before-after.html`,
         path.join(outDir, 'before-after.png'),
-        { width: 1440, height: 1200, fullPage: true, deviceScaleFactor: 2 }
+        { width: 1760, height: 1200, fullPage: true, deviceScaleFactor: 2 }
       );
     } else {
       console.warn(`[screenshots] Skipping before-after.png: missing baseline PNGs in ${beforeDir}`);

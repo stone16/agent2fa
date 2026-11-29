@@ -8,6 +8,12 @@
     "declarationMap": false,
     "types": ["chrome", "node"]
   },
-  "include": ["src/shared/**/*.ts", "src/background/approval.ts", "src/background/dnr.ts", "test/**/*.ts"],
+  "include": [
+    "src/shared/**/*.ts",
+    "src/background/approval.ts",
+    "src/background/dnr.ts",
+    "src/background/telegram.ts",
+    "test/**/*.ts"
+  ],
   "references": [{ "path": "../rules" }]
 }

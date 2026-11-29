@@ -63,5 +63,24 @@ describe('Production MV3 manifest.json strict security & minimal-permission lint
       assert.equal(cs.matches?.includes('<all_urls>'), false);
       assert.equal(cs.run_at, 'document_start');
     }
+
+    // Verify Chrome i18n locale wiring and built _locales bundles
+    const fullManifest = manifest as typeof manifest & {
+      default_locale?: string;
+      name?: string;
+      description?: string;
+    };
+    assert.equal(fullManifest.default_locale, 'en');
+    assert.equal(fullManifest.name, '__MSG_extName__');
+    assert.equal(fullManifest.description, '__MSG_extDescription__');
+
+    const distDir = path.dirname(distManifestPath);
+    for (const loc of ['en', 'zh_CN']) {
+      const msgPath = path.join(distDir, '_locales', loc, 'messages.json');
+      assert.equal(fs.existsSync(msgPath), true, `Expected locale file at ${msgPath}`);
+      const msgs = JSON.parse(fs.readFileSync(msgPath, 'utf8')) as Record<string, { message?: string }>;
+      assert.ok(msgs.extName?.message?.trim(), `${loc} extName must be non-empty`);
+      assert.ok(msgs.extDescription?.message?.trim(), `${loc} extDescription must be non-empty`);
+    }
   });
 });

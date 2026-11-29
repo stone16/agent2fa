@@ -10,6 +10,7 @@ import {
   type GuardDecision,
   type UserPolicyConfig,
 } from '@agent2fa/rules';
+import { resolveLocale, t, type LanguagePreference } from '../shared/i18n.js';
 import { createWebMcpHookAdapter } from './webmcp-hook.js';
 
 // Runs inside MV3 ISOLATED world at document_start, all_frames: true.
@@ -24,6 +25,7 @@ const ACTION_SELECTOR =
   'button, a, input[type="submit"], input[type="button"], input[type="image"], [role="button"], [role="link"], summary';
 
 let agentMode = true;
+let languagePref: LanguagePreference = 'auto';
 let engine = new GuardEngine(undefined, DEFAULT_RULES);
 let authorizedReplayTarget: EventTarget | null = null;
 let authorizedReplayForm: HTMLFormElement | null = null;
@@ -34,19 +36,24 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const webMcpHook = createWebMcpHookAdapter();
 void webMcpHook.version;
 
-function applyGuardConfig(config: { agentMode?: boolean; policy?: UserPolicyConfig } | undefined): void {
+function applyGuardConfig(
+  config: { agentMode?: boolean; language?: LanguagePreference; policy?: UserPolicyConfig } | undefined
+): void {
   if (!config) return;
   agentMode = config.agentMode ?? true;
+  if (config.language) languagePref = config.language;
   engine = new GuardEngine(config.policy, DEFAULT_RULES);
 }
 
 // N1: Content scripts never access chrome.storage.local (restricted to TRUSTED_CONTEXTS);
-// they receive only the minimal { agentMode, policy } projection from the Service Worker.
+// they receive only the minimal { agentMode, language, policy } projection from the Service Worker.
 function loadGuardConfigFromSw(): void {
   try {
     chrome.runtime.sendMessage({ type: 'GET_GUARD_CONFIG' }, (res) => {
       if (chrome.runtime.lastError) return;
-      applyGuardConfig(res as { agentMode?: boolean; policy?: UserPolicyConfig } | undefined);
+      applyGuardConfig(
+        res as { agentMode?: boolean; language?: LanguagePreference; policy?: UserPolicyConfig } | undefined
+      );
     });
   } catch {
     // Fail-closed defaults remain active
@@ -55,12 +62,17 @@ function loadGuardConfigFromSw(): void {
 
 loadGuardConfigFromSw();
 
-chrome.runtime.onMessage.addListener((msg: { type?: string; agentMode?: boolean; policy?: UserPolicyConfig }, sender) => {
-  if (sender.id !== chrome.runtime.id) return;
-  if (msg?.type === 'GUARD_CONFIG_UPDATED') {
-    applyGuardConfig(msg);
+chrome.runtime.onMessage.addListener(
+  (
+    msg: { type?: string; agentMode?: boolean; language?: LanguagePreference; policy?: UserPolicyConfig },
+    sender
+  ) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (msg?.type === 'GUARD_CONFIG_UPDATED') {
+      applyGuardConfig(msg);
+    }
   }
-});
+);
 
 function detectAutomationSignals(): void {
   const markers: string[] = [];
@@ -317,10 +329,8 @@ async function requestApprovalOrReplay(params: {
       return;
     }
 
-    const suffix = response?.replayed
-      ? 'Previous single-use approval already consumed — re-approval required.'
-      : 'Awaiting out-of-band approval (Touch ID / Telegram).';
-    showBlockedToast(`🛡️ Blocked by Agent2FA — ${suffix}`);
+    const locale = resolveLocale(languagePref);
+    showBlockedToast(t(locale, response?.replayed ? 'toastReplayed' : 'toastBlocked'));
 
     // N4: Never write requestId to page DOM dataset (only non-sensitive block counter if needed).
     if (document.documentElement) {
@@ -328,7 +338,7 @@ async function requestApprovalOrReplay(params: {
       document.documentElement.dataset.agent2faBlockedCount = String(prevCount + 1);
     }
   } catch {
-    showBlockedToast('🛡️ Blocked by Agent2FA — fail-closed (approval channel unavailable).');
+    showBlockedToast(t(resolveLocale(languagePref), 'toastUnavailable'));
   }
 }
 
@@ -492,7 +502,7 @@ function handleSensitiveInput(event: Event): void {
     actionText: 'Payment card field input [REDACTED_CARD]',
     source: 'form',
     onApprovedReplay: () => {
-      showBlockedToast('🛡️ Approved once — you may now complete the form.');
+      showBlockedToast(t(resolveLocale(languagePref), 'toastApprovedOnce'));
     },
   });
 }

@@ -1,4 +1,10 @@
 import { sanitizeUrl } from '@agent2fa/rules';
+import {
+  formatRemainingTime,
+  resolveLocale,
+  t,
+  type Locale,
+} from '../shared/i18n.js';
 import type {
   ApprovalChannel,
   ApprovalRequest,
@@ -13,6 +19,10 @@ const blockedUrlParam = params.get('blockedUrl') || undefined;
 const isPreviewDemo = params.get('preview') === '1';
 const isFramed = window.top !== window.self;
 
+let currentLocale: Locale = resolveLocale('auto', {
+  isPreview: isPreviewDemo,
+  search: location.search,
+});
 let currentRequest: ApprovalRequest | null = null;
 let currentCredential: WebAuthnCredentialRecord | null = null;
 let currentSettings: RedactedExtensionSettings | null = null;
@@ -31,23 +41,38 @@ function $(id: string): HTMLElement {
   return el;
 }
 
+function applyStaticLabels(locale: Locale): void {
+  document.documentElement.lang = locale;
+  document.title = t(locale, 'approvePageTitle');
+  $('btn-deny').textContent = t(locale, 'approveBtnBlock');
+  $('btn-proceed').textContent = t(locale, 'approveBtnProceed');
+  $('channel-line-text').textContent = t(locale, 'approveTelegramLine');
+  $('details-summary-text').textContent = t(locale, 'approveDetailsSummary');
+  $('dt-button').textContent = t(locale, 'approveDetailButton');
+  $('dt-url').textContent = t(locale, 'approveDetailUrl');
+  $('dt-category').textContent = t(locale, 'approveDetailCategory');
+  $('dt-rule').textContent = t(locale, 'approveDetailRule');
+  $('dt-time').textContent = t(locale, 'approveDetailTime');
+  $('dt-reqid').textContent = t(locale, 'approveDetailRequestId');
+}
+
 function promptForCategory(category: ApprovalRequest['category']): string {
   switch (category) {
     case 'payment_form':
-      return 'An AI entered card details';
+      return t(currentLocale, 'approvePromptCard');
     case 'destructive_action':
-      return 'An AI tried to delete something';
+      return t(currentLocale, 'approvePromptDelete');
     case 'payment_url':
     case 'payment_action':
     default:
-      return 'An AI tried to pay';
+      return t(currentLocale, 'approvePromptPay');
   }
 }
 
 function channelDisplayName(channel?: ApprovalChannel): string {
-  if (channel === 'telegram') return 'Telegram';
-  if (channel === 'webauthn') return 'Touch ID';
-  return 'verification';
+  if (channel === 'telegram') return t(currentLocale, 'approveChannelTelegram');
+  if (channel === 'webauthn') return t(currentLocale, 'approveChannelTouchId');
+  return t(currentLocale, 'approveChannelFallback');
 }
 
 function setStatusLine(
@@ -90,30 +115,14 @@ function formatUtcTimestamp(ts: number): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 }
 
-function formatRemainingTime(sec: number): string {
-  if (sec >= 60) {
-    const mins = Math.floor(sec / 60);
-    const rem = sec % 60;
-    return `${mins}:${String(rem).padStart(2, '0')} left`;
-  }
-  return `${sec}s left`;
-}
-
-function setChannelStatusLine(telegramActive: boolean): void {
-  const dot = $('channel-dot');
-  const text = $('channel-line-text');
-  if (telegramActive) {
-    dot.hidden = false;
-    text.textContent = 'Also sent to Telegram · allows once for 60s';
-  } else {
-    dot.hidden = true;
-    text.textContent = 'Allows once for 60s';
-  }
+function setTelegramLineVisible(telegramActive: boolean): void {
+  $('telegram-meta-foot').hidden = !telegramActive;
+  $('channel-line-text').textContent = t(currentLocale, 'approveTelegramLine');
 }
 
 function renderRequest(req: ApprovalRequest): void {
   currentRequest = req;
-  $('payload-host').textContent = req.host || 'Unknown site';
+  $('payload-host').textContent = req.host || t(currentLocale, 'approveUnknownSite');
   $('payload-category').textContent = req.category;
   $('payload-action').textContent = req.actionText;
   $('payload-url').textContent = sanitizeUrl(req.sanitizedUrl);
@@ -130,7 +139,7 @@ function renderRequest(req: ApprovalRequest): void {
   } else {
     amountRow.hidden = true;
     heroAction.hidden = false;
-    heroAction.textContent = req.actionText || 'Sensitive action';
+    heroAction.textContent = req.actionText || t(currentLocale, 'approveSensitiveAction');
   }
 
   const promptEl = $('prompt-title');
@@ -146,10 +155,12 @@ function renderRequest(req: ApprovalRequest): void {
     proceedWrap.hidden = true;
     updateApproveButtonLabel();
   } else if (req.status === 'approved') {
-    promptEl.textContent = 'Allowed once';
+    promptEl.textContent = t(currentLocale, 'approvePromptApproved');
     setStatusLine(
       'approved',
-      `Approved once via ${channelDisplayName(req.decidedChannel)}`,
+      t(currentLocale, 'approveStatusApprovedVia', {
+        channel: channelDisplayName(req.decidedChannel),
+      }),
       req.decidedChannel
     );
     approveBtn.disabled = true;
@@ -158,24 +169,21 @@ function renderRequest(req: ApprovalRequest): void {
       proceedWrap.hidden = false;
       ($('btn-proceed') as HTMLAnchorElement).href = req.sanitizedUrl;
     }
-    setFeedback(
-      `Allowed once for ${req.host} for 60 seconds. Return to the tab to finish.`,
-      'success'
-    );
+    setFeedback(t(currentLocale, 'approveFeedbackApproved', { host: req.host }), 'success');
   } else if (req.status === 'denied') {
-    promptEl.textContent = 'Action blocked';
-    setStatusLine('denied', 'Blocked by owner');
+    promptEl.textContent = t(currentLocale, 'approvePromptDenied');
+    setStatusLine('denied', t(currentLocale, 'approveStatusBlockedByOwner'));
     approveBtn.disabled = true;
     denyBtn.disabled = true;
     proceedWrap.hidden = true;
-    setFeedback('Action stayed blocked and was saved to your activity log.', 'error');
+    setFeedback(t(currentLocale, 'approveFeedbackDenied'), 'error');
   } else {
-    promptEl.textContent = 'Request expired';
-    setStatusLine('expired', 'Expired — action stayed blocked');
+    promptEl.textContent = t(currentLocale, 'approvePromptExpired');
+    setStatusLine('expired', t(currentLocale, 'approveStatusExpired'));
     approveBtn.disabled = true;
     denyBtn.disabled = true;
     proceedWrap.hidden = true;
-    setFeedback('This request expired. The action stayed blocked.', 'error');
+    setFeedback(t(currentLocale, 'approveFeedbackExpired'), 'error');
   }
 
   updateCountdown();
@@ -187,15 +195,20 @@ function updateApproveButtonLabel(): void {
   const qrWrap = $('qr-toggle-wrap');
   const qrLabel = $('qr-toggle-label');
 
+  btn.dataset.enrolled = String(Boolean(currentCredential));
   qrWrap.dataset.active = String(useExternalQr);
   qrLabel.textContent = useExternalQr
-    ? 'Using phone passkey (QR) · Switch to Touch ID'
-    : 'Use phone passkey (QR)';
+    ? t(currentLocale, 'approveQrActive')
+    : t(currentLocale, 'approveQrSwitch');
 
   if (!currentCredential) {
-    btn.textContent = useExternalQr ? 'Set up phone passkey' : 'Set up Touch ID';
+    btn.textContent = useExternalQr
+      ? t(currentLocale, 'approveBtnSetupPhoneQr')
+      : t(currentLocale, 'approveBtnSetupTouchId');
   } else {
-    btn.textContent = useExternalQr ? 'Approve with phone passkey' : 'Approve with Touch ID';
+    btn.textContent = useExternalQr
+      ? t(currentLocale, 'approveBtnPhoneQr')
+      : t(currentLocale, 'approveBtnTouchId');
   }
 }
 
@@ -206,13 +219,13 @@ function updateCountdown(): void {
     return;
   }
   if (currentRequest.status !== 'pending') {
-    if (currentRequest.status === 'approved') el.textContent = 'Allowed for 60s';
-    else if (currentRequest.status === 'denied') el.textContent = 'Blocked';
-    else el.textContent = 'Expired';
+    if (currentRequest.status === 'approved') el.textContent = t(currentLocale, 'approveTimerAllowed');
+    else if (currentRequest.status === 'denied') el.textContent = t(currentLocale, 'approveTimerBlocked');
+    else el.textContent = t(currentLocale, 'approveTimerExpired');
     return;
   }
   const remainingSec = Math.max(0, Math.ceil((currentRequest.expiresAt - Date.now()) / 1000));
-  el.textContent = formatRemainingTime(remainingSec);
+  el.textContent = formatRemainingTime(remainingSec, currentLocale);
   if (remainingSec === 0) {
     currentRequest.status = 'expired';
     renderRequest(currentRequest);
@@ -251,13 +264,13 @@ async function enrollPasskey(useExternalQr: boolean): Promise<WebAuthnCredential
   })) as PublicKeyCredential | null;
 
   if (!cred) {
-    throw new Error('Setup was cancelled.');
+    throw new Error(t(currentLocale, 'approveFeedbackSetupCancelled'));
   }
 
   const response = cred.response as AuthenticatorAttestationResponse;
   const spki = response.getPublicKey();
   if (!spki) {
-    throw new Error('Your device did not return a passkey public key.');
+    throw new Error(t(currentLocale, 'approveFeedbackNoSpki'));
   }
 
   const record: WebAuthnCredentialRecord = {
@@ -286,20 +299,20 @@ async function verifyAndApprove(): Promise<void> {
 
   try {
     if (!currentCredential) {
-      setFeedback('Follow your device prompt to set up Touch ID…', 'info');
+      setFeedback(t(currentLocale, 'approveFeedbackEnrolling'), 'info');
       await enrollPasskey(useExternalQr);
-      setFeedback('Touch ID is ready. Click Approve with Touch ID to allow this once.', 'success');
+      setFeedback(t(currentLocale, 'approveFeedbackEnrolled'), 'success');
       return;
     }
 
-    setFeedback('Waiting for Touch ID…', 'info');
+    setFeedback(t(currentLocale, 'approveFeedbackVerifying'), 'info');
     const ticketRes = (await chrome.runtime.sendMessage({
       type: 'ISSUE_WEBAUTHN_CHALLENGE',
       requestId: currentRequest.requestId,
     })) as { ok: boolean; challenge?: string; error?: string };
 
     if (!ticketRes.ok || !ticketRes.challenge) {
-      throw new Error(ticketRes.error || 'Could not start verification.');
+      throw new Error(ticketRes.error || t(currentLocale, 'approveFeedbackChallengeError'));
     }
 
     const challengeBytes = base64UrlToBytes(ticketRes.challenge);
@@ -320,7 +333,7 @@ async function verifyAndApprove(): Promise<void> {
     })) as PublicKeyCredential | null;
 
     if (!assertion) {
-      throw new Error('Verification cancelled. Action stayed blocked.');
+      throw new Error(t(currentLocale, 'approveFeedbackCancelled'));
     }
 
     const authResp = assertion.response as AuthenticatorAssertionResponse;
@@ -336,13 +349,13 @@ async function verifyAndApprove(): Promise<void> {
     })) as { ok: boolean; request?: ApprovalRequest; error?: string };
 
     if (!verifyRes.ok || !verifyRes.request) {
-      throw new Error(verifyRes.error || 'Verification did not match. Action stayed blocked.');
+      throw new Error(verifyRes.error || t(currentLocale, 'approveFeedbackVerifyError'));
     }
 
     renderRequest(verifyRes.request);
   } catch (err) {
     setFeedback(
-      err instanceof Error ? err.message : 'Verification failed. Action stayed blocked.',
+      err instanceof Error ? err.message : t(currentLocale, 'approveFeedbackVerifyError'),
       'error'
     );
   }
@@ -357,27 +370,25 @@ async function denyCurrentRequest(): Promise<void> {
   if (res.ok && res.request) {
     renderRequest(res.request);
   } else {
-    setFeedback(res.error || 'Could not block request.', 'error');
+    setFeedback(res.error || t(currentLocale, 'approveFeedbackDenyError'), 'error');
   }
 }
 
 async function init(): Promise<void> {
+  applyStaticLabels(currentLocale);
+
   // N5: Frame-bust clickjacking protection — approve.html MUST NEVER operate inside an iframe.
   if (isFramed) {
-    $('prompt-title').textContent = 'Blocked in embedded frame';
-    $('countdown-value').textContent = 'Blocked';
-    setStatusLine('framed', 'Framing blocked');
-    setFeedback(
-      'For your safety, Agent2FA cannot approve actions inside an embedded frame. Open this page in its own browser tab.',
-      'error'
-    );
+    $('prompt-title').textContent = t(currentLocale, 'approvePromptFramed');
+    $('countdown-value').textContent = t(currentLocale, 'approveTimerBlocked');
+    setStatusLine('framed', t(currentLocale, 'approveStatusFramingBlocked'));
+    setFeedback(t(currentLocale, 'approveFeedbackFramed'), 'error');
     ($('btn-approve') as HTMLButtonElement).disabled = true;
     ($('btn-deny') as HTMLButtonElement).disabled = true;
     return;
   }
 
   if (isPreviewDemo) {
-    // Deterministic preview fixture used for high-res UI screenshot capture
     currentCredential = {
       credentialId: 'demo',
       publicKeySpki: 'demo',
@@ -387,7 +398,7 @@ async function init(): Promise<void> {
       signCount: 4,
       label: 'Touch ID',
     };
-    setChannelStatusLine(true);
+    setTelegramLineVisible(true);
     renderRequest({
       requestId: '9f4a7c2e18b50d63a1f09e8c7b4d2a11',
       tabId: 12,
@@ -414,13 +425,15 @@ async function init(): Promise<void> {
   };
   currentSettings = stateRes.settings;
   currentCredential = stateRes.webauthn;
+  currentLocale = resolveLocale(currentSettings.language);
+  applyStaticLabels(currentLocale);
 
   const tgActive = Boolean(
     currentSettings.telegram.enabled &&
       currentSettings.telegram.hasBotToken &&
       currentSettings.telegram.chatId
   );
-  setChannelStatusLine(tgActive);
+  setTelegramLineVisible(tgActive);
 
   const reqRes = (await chrome.runtime.sendMessage({
     type: 'GET_REQUEST',
@@ -429,10 +442,10 @@ async function init(): Promise<void> {
   })) as { request: ApprovalRequest | null };
 
   if (!reqRes.request) {
-    $('prompt-title').textContent = 'No pending approval';
-    $('payload-host').textContent = 'You can close this tab.';
+    $('prompt-title').textContent = t(currentLocale, 'approvePromptEmpty');
+    $('payload-host').textContent = t(currentLocale, 'approveCloseTabHint');
     $('countdown-value').textContent = '';
-    setStatusLine('expired', 'No active request');
+    setStatusLine('expired', t(currentLocale, 'approveStatusNoRequest'));
     ($('btn-approve') as HTMLButtonElement).disabled = true;
     ($('btn-deny') as HTMLButtonElement).disabled = true;
     return;

@@ -18,7 +18,7 @@
   --danger-border: #f5c2be;
   --ok: #15803d;
   --warning: #9a4d09;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -336,6 +336,78 @@ summary:focus-visible {
 .switch-control input:focus-visible + .switch-track {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Minimal Bilingual Switcher (中文 / EN) */
+
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.lang-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+.lang-btn:hover {
+  color: var(--ink);
+}
+
+.lang-btn[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.08);
+}
+
+.popup-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.options-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.options-header-top .options-title-row {
+  margin-bottom: 0;
+}
+
+.approve-foot-bar {
+  position: relative;
+  margin-top: 20px;
+}
+
+.approve-foot-bar .approve-details {
+  margin-top: 0;
+}
+
+.approve-foot-bar .qr-link-toggle {
+  position: absolute;
+  top: 12px;
+  right: 0;
+  padding: 2px 2px;
 }
 
 /* ============================================================

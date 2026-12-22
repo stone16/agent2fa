@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Lint unused TypeScript bindings and check script syntax
+        shell: bash
+        run: |
+          for config in packages/*/tsconfig{,.test}.json; do
+            node_modules/.bin/tsc -p "$config" --noEmit --noUnusedLocals --noUnusedParameters
+          done
+          git ls-files -z '*.mjs' | xargs -0 -n 1 node --check
+      - name: Build and run all workspace unit tests
+        run: npm test
+      - uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        id: chrome
+        with:
+          chrome-version: stable
+      - name: Run isolated headless Chrome E2E tests
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+        run: npm run test:e2e

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+export const CHROME_BIN = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 export class CdpClient {
   constructor(ws) {

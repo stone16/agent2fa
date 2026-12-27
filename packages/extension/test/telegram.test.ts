@@ -124,7 +124,7 @@ it('checks notification endpoints before sending', async (t) => {
   }
   assert.equal(calls.mock.callCount(), 0);
   calls.mock.mockImplementation(async () => Response.json({ ok: true }));
-  const config = { enabled: true, botToken: 'mock', chatId: '1', lastUpdateId: 0 };
+  const config = { enabled: true, botToken: 'mock', chatId: '1', lastUpdateId: 0, apiBase: 'https://api.telegram.org' };
   assert.equal((await sendTelegramTestPing(config)).ok, true);
   for (const provider of ['slack', 'ntfy'] as const) {
     const url = provider === 'slack' ? 'https://hooks.slack.com/test' : 'https://ntfy.sh/test';

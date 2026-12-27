@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { parseApprovalTimeout, DEFAULT_APPROVAL_TIMEOUT_MS } from '../src/approval.js';
+import { requestTelegramApproval } from '../src/telegram.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -207,6 +208,28 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       process.env = env;
       fs.rmSync(stateDir, { recursive: true, force: true });
     }
+  });
+
+  it('validates Telegram endpoints and bounds prompt delivery', { timeout: 3000 }, async (t) => {
+    const send = (apiBase: string) => requestTelegramApproval({
+      config: { apiBase, botToken: 'mock', chatId: '1' },
+      payload: { requestId: 'abc', host: 'example.org', action: 'Pay', sanitizedUrl: 'https://example.org/' },
+      timeoutMs: 50,
+    });
+    const calls = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected request'); });
+    for (const base of ['ftp://example.org', 'http://169.254.1.2', 'http://[fe80::1]', 'http://metadata.goog']) {
+      assert.equal((await send(base)).decision, 'denied');
+    }
+    assert.equal(calls.mock.callCount(), 0);
+    let aborted = false;
+    calls.mock.mockImplementation((_, init) => new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('timeout'));
+      });
+    }));
+    assert.equal((await send('http://localhost:8080')).decision, 'denied');
+    assert.equal(aborted, true);
   });
 
   it('enforces Telegram approve, deny, wrong-chat rejection, wrong-user rejection, and fail-closed timeout', async () => {

@@ -1,4 +1,4 @@
-import { redactSensitive, sanitizeUrl } from '@agent2fa/rules';
+import { redactSensitive, sanitizeUrl, validateOutboundEndpointUrl } from '@agent2fa/rules';
 
 export interface TelegramCliConfig {
   botToken: string;
@@ -28,7 +28,7 @@ interface TelegramUpdate {
 
 function buildApiUrl(config: TelegramCliConfig, method: string): string {
   const base = (config.apiBase || 'https://api.telegram.org').replace(/\/+$/, '');
-  return `${base}/bot${encodeURIComponent(config.botToken)}/${method}`;
+  return validateOutboundEndpointUrl(`${base}/bot${encodeURIComponent(config.botToken)}/${method}`).href;
 }
 
 export function resolveTelegramConfigFromEnv(env: NodeJS.ProcessEnv = process.env): TelegramCliConfig | null {
@@ -64,9 +64,11 @@ export async function requestTelegramApproval(params: {
   ];
 
   // 1. Send inline-button approval prompt
+  const sendController = new AbortController();
+  const sendControllerTimer = setTimeout(() => sendController.abort(), Math.min(Math.max(1000, timeoutMs), 15_000));
   try {
     const sendRes = await fetch(buildApiUrl(config, 'sendMessage'), {
-      method: 'POST',
+      method: 'POST', redirect: 'error', signal: sendController.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: expectedChatId,
@@ -96,6 +98,8 @@ export async function requestTelegramApproval(params: {
       decision: 'denied',
       error: err instanceof Error ? err.message : 'Telegram sendMessage failed',
     };
+  } finally {
+    clearTimeout(sendControllerTimer);
   }
 
   // 2. Poll getUpdates until matching requestId callback arrives or timeout expires (fail-closed)
@@ -114,7 +118,7 @@ export async function requestTelegramApproval(params: {
       url.searchParams.set('allowed_updates', JSON.stringify(['callback_query']));
       if (offset > 0) url.searchParams.set('offset', String(offset));
 
-      const res = await fetch(url.toString(), { method: 'GET', signal: controller.signal });
+      const res = await fetch(url.toString(), { method: 'GET', redirect: 'error', signal: controller.signal });
       const data = (await res.json()) as { ok?: boolean; result?: TelegramUpdate[] };
 
       if (res.ok && data.ok && Array.isArray(data.result)) {
@@ -140,15 +144,17 @@ export async function requestTelegramApproval(params: {
           if (reqId !== payload.requestId) continue;
 
           // Acknowledge callback best-effort
+          const ack = new AbortController();
+          const ackTimer = setTimeout(() => ack.abort(), 5_000);
           void fetch(buildApiUrl(config, 'answerCallbackQuery'), {
-            method: 'POST',
+            method: 'POST', redirect: 'error', signal: ack.signal,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               callback_query_id: cb.id,
               text: action === 'approve' ? '✅ Allowed once (60s)' : '🛑 Blocked',
               show_alert: false,
             }),
-          }).catch(() => undefined);
+          }).catch(() => undefined).finally(() => clearTimeout(ackTimer));
 
           return action === 'approve'
             ? { approved: true, decision: 'approved' }

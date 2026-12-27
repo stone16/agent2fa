@@ -335,6 +335,7 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       const parsed = new URL(observedUrl);
       const reqId = parsed.searchParams.get('req')!;
       const origin = parsed.origin;
+      assert.ok((await (await fetch(observedUrl)).text()).includes(`const reqId = "${reqId}";`));
 
       // Accessing via 127.0.0.1 Host header MUST be rejected (403)
       const ipRes = await fetch(`http://127.0.0.1:${parsed.port}/api/request?req=${reqId}`);
@@ -394,6 +395,18 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       });
       assert.equal(wrongReqIdRes.status, 403);
       assert.equal(fs.existsSync(webauthnJsonPath), false, 'B1: Invalid requestId enroll must never write webauthn.json');
+
+      const { publicKey: otherKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
+      const otherCurve = await fetch(`${origin}/api/enroll`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: reqId, credentialId: credId,
+          publicKeySpki: otherKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+        }),
+      });
+      assert.equal(otherCurve.status, 400);
+      assert.deepEqual(await otherCurve.json(), { ok: false, error: 'Public key must be EC P-256' });
 
       // Legitimate same-origin application/json + matching requestId enroll succeeds!
       const enrollRes = await fetch(`${origin}/api/enroll`, {
@@ -582,7 +595,7 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
     // Ensure direct server handle cleanly exposes localhost URL
     const stateDir = makeTempStateDir();
     const handle = await startLocalWebAuthnApprovalServer({
-      requestId: 'abcdef1234567890abcdef1234567890',
+      requestId: '</script>',
       host: 'checkout.stripe.com',
       actionHash: 'hash',
       action: 'Pay $10',
@@ -593,6 +606,15 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       stateDir,
     });
     try {
+      const bad = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http.get({ hostname: 'localhost', port: handle.port, path: 'http://[::1' }, resolve).on('error', reject);
+      });
+      assert.equal(bad.statusCode, 400);
+      let body = '';
+      for await (const chunk of bad) body += chunk;
+      assert.deepEqual(JSON.parse(body), { ok: false, error: 'Bad request' });
+      const html = await (await fetch(handle.approvalUrl)).text();
+      assert.ok(html.includes(String.raw`const reqId = "\u003c/script\u003e";`));
       assert.ok(handle.approvalUrl.startsWith(`http://localhost:${handle.port}/approve?req=`));
     } finally {
       await handle.close();

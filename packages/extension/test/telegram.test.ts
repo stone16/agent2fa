@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { describe, it } from 'node:test';
-import { pollTelegramCallbacks } from '../src/background/telegram.js';
-import type { TelegramConfig } from '../src/shared/types.js';
+import { dispatchWebhookAlert, pollTelegramCallbacks, sendTelegramTestPing } from '../src/background/telegram.js';
+import type { ApprovalRequest, TelegramConfig } from '../src/shared/types.js';
 
 function startMockTelegramApi(updates: unknown[]) {
   const server = http.createServer((req, res) => {
@@ -107,4 +107,51 @@ describe('Telegram callback verification — R2-N3 authorizedUserId allowlist', 
       await mock.close();
     }
   });
+});
+
+it('checks notification endpoints before sending', async (t) => {
+  const calls = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected request'); });
+  const req = { host: 'example.org', actionText: 'Pay', sanitizedUrl: 'https://example.org/' } as ApprovalRequest;
+  for (const url of [
+    'file:///tmp', 'http://169.254.5.6', 'https://metadata.google.internal.', 'http://metadata.goog',
+    'http://[fd00:ec2::254]', 'http://[fe80::1]', 'http://[::]', 'http://0.0.0.0',
+  ]) {
+    const config = { enabled: true, botToken: 'mock', chatId: '1', lastUpdateId: 0, apiBase: url };
+    assert.equal((await sendTelegramTestPing(config)).ok, false);
+    for (const provider of ['slack', 'ntfy'] as const) {
+      assert.equal((await dispatchWebhookAlert({ enabled: true, provider, url }, req, 'blocked')).ok, false);
+    }
+  }
+  assert.equal(calls.mock.callCount(), 0);
+  calls.mock.mockImplementation(async () => Response.json({ ok: true }));
+  const config = { enabled: true, botToken: 'mock', chatId: '1', lastUpdateId: 0, apiBase: 'https://api.telegram.org' };
+  assert.equal((await sendTelegramTestPing(config)).ok, true);
+  for (const provider of ['slack', 'ntfy'] as const) {
+    const url = provider === 'slack' ? 'https://hooks.slack.com/test' : 'https://ntfy.sh/test';
+    assert.equal((await dispatchWebhookAlert({ enabled: true, provider, url }, req, 'blocked')).ok, true);
+  }
+  assert.equal(calls.mock.callCount(), 3);
+});
+
+it('aborts stalled Telegram sends at 15 seconds', async (t) => {
+  let aborted = false;
+  t.mock.method(globalThis, 'fetch', (_: unknown, init: RequestInit) => new Promise((_, reject) => {
+    init.signal?.addEventListener('abort', () => {
+      aborted = true;
+      reject(new Error('timeout'));
+    });
+  }));
+  const schedule = setTimeout;
+  let delay = 0;
+  const timer = t.mock.method(globalThis, 'setTimeout', (fn: () => void, ms: number) => {
+    delay = ms;
+    return schedule(fn, 1);
+  });
+  const result = sendTelegramTestPing({
+    enabled: true, botToken: 'mock', chatId: '1', lastUpdateId: 0, apiBase: 'http://127.0.0.1:8080',
+  });
+  timer.mock.restore();
+  assert.equal((await result).ok, false);
+  assert.equal(delay, 15_000);
+  assert.equal(aborted, true);
 });

@@ -44,26 +44,44 @@ export function resolveStateDir(override?: string): string {
   return dir;
 }
 
-export function loadOrCreateSecretKey(stateDir?: string): Buffer {
-  const dir = resolveStateDir(stateDir);
-  const keyPath = path.join(dir, 'secret.key');
-  if (fs.existsSync(keyPath)) {
-    const raw = fs.readFileSync(keyPath, 'utf8').trim();
+export function writePrivateFile(file: string, data: string, exclusive = false): void {
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try {
     try {
-      fs.chmodSync(keyPath, 0o600);
-    } catch {
-      // ignore
+      fs.writeFileSync(fd, data);
+      fs.chmodSync(tmp, 0o600);
+    } finally {
+      fs.closeSync(fd);
     }
-    if (/^[a-f0-9]{64}$/i.test(raw)) {
-      return Buffer.from(raw, 'hex');
-    }
+    // Publish a complete file without exposing a partially written key to other processes.
+    if (exclusive) fs.linkSync(tmp, file);
+    else fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+export function loadOrCreateSecretKey(stateDir?: string): Buffer {
+  const keyPath = path.join(resolveStateDir(stateDir), 'secret.key');
+  const readKey = () => {
+    const raw = fs.readFileSync(keyPath, 'utf8').trim();
+    fs.chmodSync(keyPath, 0o600);
+    return /^[a-f0-9]{64}$/i.test(raw) ? Buffer.from(raw, 'hex') : null;
+  };
+  if (fs.existsSync(keyPath)) {
+    const key = readKey();
+    if (key) return key;
   }
   const secret = crypto.randomBytes(32);
-  fs.writeFileSync(keyPath, `${secret.toString('hex')}\n`, { mode: 0o600 });
+  const data = `${secret.toString('hex')}\n`;
   try {
-    fs.chmodSync(keyPath, 0o600);
-  } catch {
-    // ignore
+    writePrivateFile(keyPath, data, true);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    const winner = readKey();
+    if (winner) return winner;
+    writePrivateFile(keyPath, data);
   }
   return secret;
 }

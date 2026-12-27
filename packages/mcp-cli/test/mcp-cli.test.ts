@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { parseApprovalTimeout, DEFAULT_APPROVAL_TIMEOUT_MS } from '../src/approval.js';
+import { requestTelegramApproval } from '../src/telegram.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -8,6 +12,7 @@ import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 import {
   evaluateCheckCommand,
+  loadOrCreateSecretKey,
   requestApproval,
   runCli,
   startLocalWebAuthnApprovalServer,
@@ -184,6 +189,78 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
     }
   });
 
+  it('shares one private signing key across concurrent CLI processes', async () => {
+    const dir = makeTempStateDir();
+    try {
+      const audit = new URL('../src/audit.js', import.meta.url);
+      const script = `import { loadOrCreateSecretKey } from ${JSON.stringify(audit.href)};
+        import { createHash } from 'node:crypto';
+        console.log(createHash('sha256').update(loadOrCreateSecretKey(process.argv[1])).digest('hex'));`;
+      const results = await Promise.all(Array.from({ length: 6 }, () =>
+        promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, dir])
+      ));
+      const key = loadOrCreateSecretKey(dir);
+      assert.equal(key.length, 32);
+      const digest = crypto.createHash('sha256').update(key).digest('hex');
+      assert.ok(results.every(({ stdout }) => stdout.trim() === digest));
+      const file = path.join(dir, 'secret.key');
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      fs.writeFileSync(file, 'invalid');
+      const repaired = loadOrCreateSecretKey(dir);
+      assert.equal(repaired.length, 32);
+      assert.deepEqual(repaired, loadOrCreateSecretKey(dir));
+      assert.deepEqual(fs.readdirSync(dir), ['secret.key']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('bounds the configured approval timeout', () => {
+    for (const raw of [undefined, 'Infinity', 'invalid', '0', '-1']) {
+      assert.equal(parseApprovalTimeout(raw), DEFAULT_APPROVAL_TIMEOUT_MS);
+    }
+    assert.equal(parseApprovalTimeout('999999999999'), 1_800_000);
+    assert.equal(parseApprovalTimeout('5000'), 5000);
+  });
+
+  it('continues waiting when the browser opener is unavailable', async () => {
+    const stateDir = makeTempStateDir();
+    const env = process.env;
+    try {
+      process.env = { ...env, PATH: stateDir, AGENT2FA_NO_OPEN: '0' };
+      const result = await requestApproval(
+        { action: 'Pay', url: 'https://checkout.stripe.com/pay' },
+        { stateDir, timeoutMs: 250, telegramConfig: null }
+      );
+      assert.equal(result.decision, 'expired');
+    } finally {
+      process.env = env;
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates Telegram endpoints and bounds prompt delivery', { timeout: 3000 }, async (t) => {
+    const send = (apiBase: string) => requestTelegramApproval({
+      config: { apiBase, botToken: 'mock', chatId: '1' },
+      payload: { requestId: 'abc', host: 'example.org', action: 'Pay', sanitizedUrl: 'https://example.org/' },
+      timeoutMs: 50,
+    });
+    const calls = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected request'); });
+    for (const base of ['ftp://example.org', 'http://169.254.1.2', 'http://[fe80::1]', 'http://metadata.goog']) {
+      assert.equal((await send(base)).decision, 'denied');
+    }
+    assert.equal(calls.mock.callCount(), 0);
+    let aborted = false;
+    calls.mock.mockImplementation((_, init) => new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('timeout'));
+      });
+    }));
+    assert.equal((await send('http://localhost:8080')).decision, 'denied');
+    assert.equal(aborted, true);
+  });
+
   it('enforces Telegram approve, deny, wrong-chat rejection, wrong-user rejection, and fail-closed timeout', async () => {
     const stateDir = makeTempStateDir();
     const mockTg = await startMockTelegramServer();
@@ -335,6 +412,7 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       const parsed = new URL(observedUrl);
       const reqId = parsed.searchParams.get('req')!;
       const origin = parsed.origin;
+      assert.ok((await (await fetch(observedUrl)).text()).includes(`const reqId = "${reqId}";`));
 
       // Accessing via 127.0.0.1 Host header MUST be rejected (403)
       const ipRes = await fetch(`http://127.0.0.1:${parsed.port}/api/request?req=${reqId}`);
@@ -395,6 +473,18 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       assert.equal(wrongReqIdRes.status, 403);
       assert.equal(fs.existsSync(webauthnJsonPath), false, 'B1: Invalid requestId enroll must never write webauthn.json');
 
+      const { publicKey: otherKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
+      const otherCurve = await fetch(`${origin}/api/enroll`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: reqId, credentialId: credId,
+          publicKeySpki: otherKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+        }),
+      });
+      assert.equal(otherCurve.status, 400);
+      assert.deepEqual(await otherCurve.json(), { ok: false, error: 'Public key must be EC P-256' });
+
       // Legitimate same-origin application/json + matching requestId enroll succeeds!
       const enrollRes = await fetch(`${origin}/api/enroll`, {
         method: 'POST',
@@ -406,7 +496,11 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
         }),
       });
       assert.equal(enrollRes.status, 200);
-      assert.equal(fs.existsSync(webauthnJsonPath), true);
+      const checkCredentialFile = () => {
+        assert.equal(fs.statSync(webauthnJsonPath).mode & 0o777, 0o600);
+        assert.equal(fs.readdirSync(stateDir).some((name) => name.endsWith('.tmp')), false);
+      };
+      checkCredentialFile();
 
       // Attempting to overwrite enrolled credential MUST fail (409)
       const overwriteRes = await fetch(`${origin}/api/enroll`, {
@@ -529,6 +623,7 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
 
       const result = await approvalPromise;
       assert.equal(result.approved, true);
+      checkCredentialFile();
       assert.equal(result.channel, 'webauthn');
       assert.ok(result.grantToken?.startsWith('a2fa1_'));
 
@@ -582,7 +677,7 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
     // Ensure direct server handle cleanly exposes localhost URL
     const stateDir = makeTempStateDir();
     const handle = await startLocalWebAuthnApprovalServer({
-      requestId: 'abcdef1234567890abcdef1234567890',
+      requestId: '</script>',
       host: 'checkout.stripe.com',
       actionHash: 'hash',
       action: 'Pay $10',
@@ -593,6 +688,15 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       stateDir,
     });
     try {
+      const bad = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http.get({ hostname: 'localhost', port: handle.port, path: 'http://[::1' }, resolve).on('error', reject);
+      });
+      assert.equal(bad.statusCode, 400);
+      let body = '';
+      for await (const chunk of bad) body += chunk;
+      assert.deepEqual(JSON.parse(body), { ok: false, error: 'Bad request' });
+      const html = await (await fetch(handle.approvalUrl)).text();
+      assert.ok(html.includes(String.raw`const reqId = "\u003c/script\u003e";`));
       assert.ok(handle.approvalUrl.startsWith(`http://localhost:${handle.port}/approve?req=`));
     } finally {
       await handle.close();

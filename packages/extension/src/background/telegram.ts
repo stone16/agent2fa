@@ -1,4 +1,4 @@
-import { redactSensitive, sanitizeUrl } from '@agent2fa/rules';
+import { redactSensitive, sanitizeUrl, validateOutboundEndpointUrl } from '@agent2fa/rules';
 import { t, type Locale } from '../shared/i18n.js';
 import type { ApprovalRequest, AuditDecision, TelegramConfig, WebhookConfig } from '../shared/types.js';
 
@@ -13,7 +13,7 @@ export interface TelegramCallbackEvent {
 
 function buildTelegramApiUrl(config: TelegramConfig, method: string): string {
   const base = (config.apiBase || 'https://api.telegram.org').replace(/\/+$/, '');
-  return `${base}/bot${encodeURIComponent(config.botToken)}/${method}`;
+  return validateOutboundEndpointUrl(`${base}/bot${encodeURIComponent(config.botToken)}/${method}`).href;
 }
 
 export function formatTelegramApprovalMessage(req: ApprovalRequest, locale: Locale = 'en'): string {
@@ -38,9 +38,11 @@ export async function sendTelegramApprovalPrompt(
   if (!config.enabled || !config.botToken || !config.chatId) {
     return { ok: false, error: 'Telegram not configured' };
   }
+  const controller = new AbortController();
+  const controllerTimer = setTimeout(() => controller.abort(), 15_000);
   try {
     const res = await fetch(buildTelegramApiUrl(config, 'sendMessage'), {
-      method: 'POST',
+      method: 'POST', redirect: 'error', signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: config.chatId,
@@ -69,6 +71,8 @@ export async function sendTelegramApprovalPrompt(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Telegram request failed' };
+  } finally {
+    clearTimeout(controllerTimer);
   }
 }
 
@@ -79,9 +83,11 @@ export async function sendTelegramTestPing(
   if (!config.botToken || !config.chatId) {
     return { ok: false, error: 'Bot Token and Chat ID are required' };
   }
+  const controller = new AbortController();
+  const controllerTimer = setTimeout(() => controller.abort(), 15_000);
   try {
     const res = await fetch(buildTelegramApiUrl(config, 'sendMessage'), {
-      method: 'POST',
+      method: 'POST', redirect: 'error', signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: config.chatId,
@@ -95,6 +101,8 @@ export async function sendTelegramTestPing(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Telegram test ping failed' };
+  } finally {
+    clearTimeout(controllerTimer);
   }
 }
 
@@ -103,9 +111,11 @@ export async function answerTelegramCallback(
   callbackQueryId: string,
   text: string
 ): Promise<void> {
+  const controller = new AbortController();
+  const controllerTimer = setTimeout(() => controller.abort(), 5_000);
   try {
     await fetch(buildTelegramApiUrl(config, 'answerCallbackQuery'), {
-      method: 'POST',
+      method: 'POST', redirect: 'error', signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         callback_query_id: callbackQueryId,
@@ -115,6 +125,8 @@ export async function answerTelegramCallback(
     });
   } catch {
     // Best-effort acknowledgement
+  } finally {
+    clearTimeout(controllerTimer);
   }
 }
 
@@ -151,7 +163,7 @@ export async function pollTelegramCallbacks(
     }
     url.searchParams.set('allowed_updates', JSON.stringify(['callback_query']));
 
-    const res = await fetch(url.toString(), { method: 'GET', signal });
+    const res = await fetch(url.toString(), { method: 'GET', redirect: 'error', signal });
     const payload = (await res.json()) as {
       ok?: boolean;
       result?: TelegramUpdateItem[];
@@ -222,10 +234,13 @@ export async function dispatchWebhookAlert(
     req.amount ? ` (${req.amount})` : ''
   } · ${redactSensitive(req.actionText, 100)} · ${sanitizeUrl(req.sanitizedUrl)}`;
 
+  const controller = new AbortController();
+  const controllerTimer = setTimeout(() => controller.abort(), 15_000);
   try {
+    const endpoint = validateOutboundEndpointUrl(webhook.url).href;
     if (webhook.provider === 'ntfy') {
-      const res = await fetch(webhook.url, {
-        method: 'POST',
+      const res = await fetch(endpoint, {
+        method: 'POST', redirect: 'error', signal: controller.signal,
         headers: {
           Title: `Agent2FA: ${decision.toUpperCase()} (${req.host})`,
           Priority: decision === 'blocked' ? 'high' : 'default',
@@ -237,13 +252,15 @@ export async function dispatchWebhookAlert(
     }
 
     // Slack-compatible JSON webhook
-    const res = await fetch(webhook.url, {
-      method: 'POST',
+    const res = await fetch(endpoint, {
+      method: 'POST', redirect: 'error', signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: summary }),
     });
     return res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Webhook error' };
+  } finally {
+    clearTimeout(controllerTimer);
   }
 }

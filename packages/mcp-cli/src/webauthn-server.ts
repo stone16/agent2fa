@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { redactSensitive, sanitizeUrl, type RuleCategory } from '@agent2fa/rules';
-import { resolveStateDir } from './audit.js';
+import { resolveStateDir, writePrivateFile } from './audit.js';
 
 export interface StoredLocalCredential {
   credentialId: string; // base64url
@@ -153,12 +153,7 @@ function loadCredential(stateDir?: string): StoredLocalCredential | null {
 function saveCredential(cred: StoredLocalCredential, stateDir?: string): void {
   const dir = resolveStateDir(stateDir);
   const credPath = path.join(dir, 'webauthn.json');
-  fs.writeFileSync(credPath, `${JSON.stringify(cred, null, 2)}\n`, { mode: 0o600 });
-  try {
-    fs.chmodSync(credPath, 0o600);
-  } catch {
-    // ignore
-  }
+  writePrivateFile(credPath, `${JSON.stringify(cred, null, 2)}\n`);
 }
 
 function escapeHtml(str: string): string {
@@ -324,7 +319,7 @@ function renderApprovalHtml(req: {
       </details>
     </main>
     <script>
-      const reqId = ${JSON.stringify(req.requestId)};
+      const reqId = ${JSON.stringify(req.requestId).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')};
       const expiresAt = ${JSON.stringify(req.expiresAt)};
       const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
       const fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), c => c.charCodeAt(0));
@@ -529,7 +524,7 @@ export async function startLocalWebAuthnApprovalServer(
     resolveDecision(val);
   };
 
-  const server = http.createServer(async (req, res) => {
+  async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
     const securityHeaders: Record<string, string> = {
       'X-Frame-Options': 'DENY',
       'Content-Security-Policy': "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
@@ -614,8 +609,8 @@ export async function startLocalWebAuthnApprovalServer(
       return;
     }
 
-    try {
-      if (req.method === 'POST' && parsedUrl.pathname === '/api/enroll') {
+    if (req.method === 'POST') {
+      if (parsedUrl.pathname === '/api/enroll') {
         if (settled || Date.now() > expiresAt) {
           res.writeHead(410, { ...securityHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Request expired or already finalized' }));
@@ -643,7 +638,8 @@ export async function startLocalWebAuthnApprovalServer(
         // Validate SPKI is a valid ECDSA P-256 public key
         const spkiBuf = Buffer.from(publicKeySpki, 'base64url');
         const pubKey = crypto.createPublicKey({ key: spkiBuf, format: 'der', type: 'spki' });
-        if (pubKey.asymmetricKeyType !== 'ec') {
+        const curve = pubKey.asymmetricKeyDetails?.namedCurve;
+        if (pubKey.asymmetricKeyType !== 'ec' || (curve && curve !== 'prime256v1' && curve !== 'P-256')) {
           res.writeHead(400, { ...securityHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Public key must be EC P-256' }));
           return;
@@ -663,7 +659,7 @@ export async function startLocalWebAuthnApprovalServer(
         return;
       }
 
-      if (req.method === 'POST' && parsedUrl.pathname === '/api/challenge') {
+      if (parsedUrl.pathname === '/api/challenge') {
         const body = await readJsonBody(req);
         if (settled || Date.now() > expiresAt) {
           res.writeHead(410, { ...securityHeaders, 'Content-Type': 'application/json' });
@@ -687,7 +683,7 @@ export async function startLocalWebAuthnApprovalServer(
         return;
       }
 
-      if (req.method === 'POST' && parsedUrl.pathname === '/api/verify') {
+      if (parsedUrl.pathname === '/api/verify') {
         if (settled || Date.now() > expiresAt) {
           res.writeHead(410, { ...securityHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Request expired or already finalized' }));
@@ -742,7 +738,7 @@ export async function startLocalWebAuthnApprovalServer(
         return;
       }
 
-      if (req.method === 'POST' && parsedUrl.pathname === '/api/deny') {
+      if (parsedUrl.pathname === '/api/deny') {
         const body = await readJsonBody(req);
         if (body.requestId !== reqData.requestId) {
           res.writeHead(400, { ...securityHeaders, 'Content-Type': 'application/json' });
@@ -754,14 +750,23 @@ export async function startLocalWebAuthnApprovalServer(
         finish({ approved: false, decision: 'denied', channel: 'manual-deny' });
         return;
       }
-    } catch (err) {
-      res.writeHead(400, { ...securityHeaders, 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Bad request' }));
-      return;
     }
 
     res.writeHead(404, { ...securityHeaders, 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: false, error: 'Not found' }));
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      await handleRequest(req, res);
+    } catch {
+      if (!res.headersSent) {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'Bad request' }));
+      } else {
+        res.destroy();
+      }
+    }
   });
 
   const timeoutHandle = setTimeout(() => {

@@ -193,3 +193,19 @@ export function hostMatches(host: string, domain: string): boolean {
   if (!h || !d) return false;
   return h === d || h.endsWith(`.${d}`);
 }
+
+/** Validate configured notification destinations while allowing local HTTP integrations. */
+export function validateOutboundEndpointUrl(rawUrl: string): URL {
+  const url = new URL(rawUrl);
+  const host = url.hostname.replace(/\.$/, '');
+  if (
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    host === 'metadata.google.internal' || host === 'metadata.goog' ||
+    host === '0.0.0.0' || host === '[::]' || host === '[fd00:ec2::254]' ||
+    host.startsWith('169.254.') || /^\[fe[89ab][\da-f]:/.test(host) ||
+    /^\[::ffff:(?:a9fe:[\da-f]+|0:0)\]$/.test(host)
+  ) {
+    throw new Error('Invalid notification endpoint');
+  }
+  return url;
+}

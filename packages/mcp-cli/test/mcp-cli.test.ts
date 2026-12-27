@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { parseApprovalTimeout, DEFAULT_APPROVAL_TIMEOUT_MS } from '../src/approval.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -181,6 +182,30 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       assert.equal(structured.grantToken, 'a2fa1_mock.token');
     } finally {
       srv.close();
+    }
+  });
+
+  it('bounds the configured approval timeout', () => {
+    for (const raw of [undefined, 'Infinity', 'invalid', '0', '-1']) {
+      assert.equal(parseApprovalTimeout(raw), DEFAULT_APPROVAL_TIMEOUT_MS);
+    }
+    assert.equal(parseApprovalTimeout('999999999999'), 1_800_000);
+    assert.equal(parseApprovalTimeout('5000'), 5000);
+  });
+
+  it('continues waiting when the browser opener is unavailable', async () => {
+    const stateDir = makeTempStateDir();
+    const env = process.env;
+    try {
+      process.env = { ...env, PATH: stateDir, AGENT2FA_NO_OPEN: '0' };
+      const result = await requestApproval(
+        { action: 'Pay', url: 'https://checkout.stripe.com/pay' },
+        { stateDir, timeoutMs: 250, telegramConfig: null }
+      );
+      assert.equal(result.decision, 'expired');
+    } finally {
+      process.env = env;
+      fs.rmSync(stateDir, { recursive: true, force: true });
     }
   });
 

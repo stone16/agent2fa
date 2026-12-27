@@ -58,21 +58,23 @@ function tryOpenBrowser(url: string): void {
     const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
     const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
     const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => { /* Best-effort only. The approval URL is already available. */ });
     child.unref();
   } catch {
     // Best-effort only; URL is always printed to stderr
   }
 }
 
+export function parseApprovalTimeout(raw: string | undefined): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 1_800_000) : DEFAULT_APPROVAL_TIMEOUT_MS;
+}
+
 export async function requestApproval(
   input: RequestApprovalInput,
   options: RequestApprovalOptions = {}
 ): Promise<RequestApprovalResult> {
-  const timeoutMs =
-    options.timeoutMs ??
-    (Number(process.env.AGENT2FA_TIMEOUT_MS) > 0
-      ? Number(process.env.AGENT2FA_TIMEOUT_MS)
-      : DEFAULT_APPROVAL_TIMEOUT_MS);
+  const timeoutMs = options.timeoutMs ?? parseApprovalTimeout(process.env.AGENT2FA_TIMEOUT_MS);
 
   const engine = new GuardEngine(undefined, DEFAULT_RULES);
   const urlDecision = engine.checkUrl(input.url);

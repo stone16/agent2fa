@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { parseApprovalTimeout, DEFAULT_APPROVAL_TIMEOUT_MS } from '../src/approval.js';
 import { requestTelegramApproval } from '../src/telegram.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -10,6 +12,7 @@ import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 import {
   evaluateCheckCommand,
+  loadOrCreateSecretKey,
   requestApproval,
   runCli,
   startLocalWebAuthnApprovalServer,
@@ -183,6 +186,32 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
       assert.equal(structured.grantToken, 'a2fa1_mock.token');
     } finally {
       srv.close();
+    }
+  });
+
+  it('shares one private signing key across concurrent CLI processes', async () => {
+    const dir = makeTempStateDir();
+    try {
+      const audit = new URL('../src/audit.js', import.meta.url);
+      const script = `import { loadOrCreateSecretKey } from ${JSON.stringify(audit.href)};
+        import { createHash } from 'node:crypto';
+        console.log(createHash('sha256').update(loadOrCreateSecretKey(process.argv[1])).digest('hex'));`;
+      const results = await Promise.all(Array.from({ length: 6 }, () =>
+        promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, dir])
+      ));
+      const key = loadOrCreateSecretKey(dir);
+      assert.equal(key.length, 32);
+      const digest = crypto.createHash('sha256').update(key).digest('hex');
+      assert.ok(results.every(({ stdout }) => stdout.trim() === digest));
+      const file = path.join(dir, 'secret.key');
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      fs.writeFileSync(file, 'invalid');
+      const repaired = loadOrCreateSecretKey(dir);
+      assert.equal(repaired.length, 32);
+      assert.deepEqual(repaired, loadOrCreateSecretKey(dir));
+      assert.deepEqual(fs.readdirSync(dir), ['secret.key']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -467,7 +496,11 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
         }),
       });
       assert.equal(enrollRes.status, 200);
-      assert.equal(fs.existsSync(webauthnJsonPath), true);
+      const checkCredentialFile = () => {
+        assert.equal(fs.statSync(webauthnJsonPath).mode & 0o777, 0o600);
+        assert.equal(fs.readdirSync(stateDir).some((name) => name.endsWith('.tmp')), false);
+      };
+      checkCredentialFile();
 
       // Attempting to overwrite enrolled credential MUST fail (409)
       const overwriteRes = await fetch(`${origin}/api/enroll`, {
@@ -590,6 +623,7 @@ describe('@agent2fa/mcp-cli — MCP JSON-RPC framing, Telegram, Localhost WebAut
 
       const result = await approvalPromise;
       assert.equal(result.approved, true);
+      checkCredentialFile();
       assert.equal(result.channel, 'webauthn');
       assert.ok(result.grantToken?.startsWith('a2fa1_'));
 

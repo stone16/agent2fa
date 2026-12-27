@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { redactSensitive, sanitizeUrl, type RuleCategory } from '@agent2fa/rules';
-import { resolveStateDir } from './audit.js';
+import { resolveStateDir, writePrivateFile } from './audit.js';
 
 export interface StoredLocalCredential {
   credentialId: string; // base64url
@@ -153,12 +153,7 @@ function loadCredential(stateDir?: string): StoredLocalCredential | null {
 function saveCredential(cred: StoredLocalCredential, stateDir?: string): void {
   const dir = resolveStateDir(stateDir);
   const credPath = path.join(dir, 'webauthn.json');
-  fs.writeFileSync(credPath, `${JSON.stringify(cred, null, 2)}\n`, { mode: 0o600 });
-  try {
-    fs.chmodSync(credPath, 0o600);
-  } catch {
-    // ignore
-  }
+  writePrivateFile(credPath, `${JSON.stringify(cred, null, 2)}\n`);
 }
 
 function escapeHtml(str: string): string {
